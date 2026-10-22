@@ -1,0 +1,83 @@
+********* Start testing of KeyboardTests *********
+Config: Using QtTest library 5.12.8, Qt 5.12.8 (x86_64-little_endian-llp64 shared (dynamic) release build; by GCC 7.3.0)
+PASS   : KeyboardTests::initTestCase()
+PASS   : KeyboardTests::protocol()
+QINFO  : KeyboardTests::broadcastAndRestart() Received: a
+QINFO  : KeyboardTests::broadcastAndRestart() Received: b
+QINFO  : KeyboardTests::broadcastAndRestart() Received: c
+QINFO  : KeyboardTests::broadcastAndRestart() Received: d
+QINFO  : KeyboardTests::broadcastAndRestart() Received: e
+QINFO  : KeyboardTests::broadcastAndRestart() Received: f
+QINFO  : KeyboardTests::broadcastAndRestart() Received: g
+QINFO  : KeyboardTests::broadcastAndRestart() Received: h
+QINFO  : KeyboardTests::broadcastAndRestart() Received: i
+QINFO  : KeyboardTests::broadcastAndRestart() Received: j
+QINFO  : KeyboardTests::broadcastAndRestart() Received: k
+QINFO  : KeyboardTests::broadcastAndRestart() Received: l
+QINFO  : KeyboardTests::broadcastAndRestart() Received: m
+QINFO  : KeyboardTests::broadcastAndRestart() Received: n
+QINFO  : KeyboardTests::broadcastAndRestart() Received: o
+QINFO  : KeyboardTests::broadcastAndRestart() Received: p
+QINFO  : KeyboardTests::broadcastAndRestart() Received: q
+QINFO  : KeyboardTests::broadcastAndRestart() Received: r
+QINFO  : KeyboardTests::broadcastAndRestart() Received: s
+QINFO  : KeyboardTests::broadcastAndRestart() Received: t
+QINFO  : KeyboardTests::broadcastAndRestart() Received: u
+QINFO  : KeyboardTests::broadcastAndRestart() Received: v
+QINFO  : KeyboardTests::broadcastAndRestart() Received: w
+QINFO  : KeyboardTests::broadcastAndRestart() Received: x
+QINFO  : KeyboardTests::broadcastAndRestart() Received: y
+QINFO  : KeyboardTests::broadcastAndRestart() Received: z
+QINFO  : KeyboardTests::broadcastAndRestart() Received: 1
+QINFO  : KeyboardTests::broadcastAndRestart() Received: 2
+QINFO  : KeyboardTests::broadcastAndRestart() Received: 3
+QINFO  : KeyboardTests::broadcastAndRestart() Received: 4
+QINFO  : KeyboardTests::broadcastAndRestart() Received: 5
+QINFO  : KeyboardTests::broadcastAndRestart() Received: 6
+QINFO  : KeyboardTests::broadcastAndRestart() Received: 7
+QINFO  : KeyboardTests::broadcastAndRestart() Received: 8
+QINFO  : KeyboardTests::broadcastAndRestart() Received: 9
+QINFO  : KeyboardTests::broadcastAndRestart() Received: a
+QINFO  : KeyboardTests::broadcastAndRestart() Received: b
+QINFO  : KeyboardTests::broadcastAndRestart() Received: c
+QINFO  : KeyboardTests::broadcastAndRestart() Received: d
+QINFO  : KeyboardTests::broadcastAndRestart() Received: e
+QINFO  : KeyboardTests::broadcastAndRestart() Received: f
+QINFO  : KeyboardTests::broadcastAndRestart() Received: g
+QINFO  : KeyboardTests::broadcastAndRestart() Received: h
+QINFO  : KeyboardTests::broadcastAndRestart() Received: i
+QINFO  : KeyboardTests::broadcastAndRestart() Received: j
+QINFO  : KeyboardTests::broadcastAndRestart() Received: k
+QINFO  : KeyboardTests::broadcastAndRestart() Received: l
+QINFO  : KeyboardTests::broadcastAndRestart() Received: m
+QINFO  : KeyboardTests::broadcastAndRestart() Received: n
+QINFO  : KeyboardTests::broadcastAndRestart() Received: o
+QINFO  : KeyboardTests::broadcastAndRestart() Received: p
+QINFO  : KeyboardTests::broadcastAndRestart() Received: q
+QINFO  : KeyboardTests::broadcastAndRestart() Received: r
+QINFO  : KeyboardTests::broadcastAndRestart() Received: s
+QINFO  : KeyboardTests::broadcastAndRestart() Received: t
+QINFO  : KeyboardTests::broadcastAndRestart() Received: u
+QINFO  : KeyboardTests::broadcastAndRestart() Received: v
+QINFO  : KeyboardTests::broadcastAndRestart() Received: w
+QINFO  : KeyboardTests::broadcastAndRestart() Received: x
+QINFO  : KeyboardTests::broadcastAndRestart() Received: y
+QINFO  : KeyboardTests::broadcastAndRestart() Received: z
+QINFO  : KeyboardTests::broadcastAndRestart() Received: 1
+QINFO  : KeyboardTests::broadcastAndRestart() Received: 2
+QINFO  : KeyboardTests::broadcastAndRestart() Received: 3
+QINFO  : KeyboardTests::broadcastAndRestart() Received: 4
+QINFO  : KeyboardTests::broadcastAndRestart() Received: 5
+QINFO  : KeyboardTests::broadcastAndRestart() Received: 6
+QINFO  : KeyboardTests::broadcastAndRestart() Received: 7
+QINFO  : KeyboardTests::broadcastAndRestart() Received: 8
+QINFO  : KeyboardTests::broadcastAndRestart() Received: 9
+QINFO  : KeyboardTests::broadcastAndRestart() Received: z
+PASS   : KeyboardTests::broadcastAndRestart()
+QINFO  : KeyboardTests::fragmentedAndCombinedFrames() Received: a
+QINFO  : KeyboardTests::fragmentedAndCombinedFrames() Received: 9
+PASS   : KeyboardTests::fragmentedAndCombinedFrames()
+PASS   : KeyboardTests::refusedConnection()
+PASS   : KeyboardTests::cleanupTestCase()
+Totals: 6 passed, 0 failed, 0 skipped, 0 blacklisted, 4510ms
+********* Finished testing of KeyboardTests *********

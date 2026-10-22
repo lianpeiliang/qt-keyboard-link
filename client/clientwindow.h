@@ -1,0 +1,85 @@
+#pragma once
+#include <QtWidgets>
+#include <QtNetwork>
+#include "protocol.h"
+
+class ClientWindow : public QWidget {
+    Q_OBJECT
+public:
+    explicit ClientWindow(QWidget *parent = nullptr) : QWidget(parent), socket(this), timeout(this)
+    {
+        // This is a direct LAN connection; do not inherit application/system proxies.
+        socket.setProxy(QNetworkProxy::NoProxy);
+        setWindowTitle(QStringLiteral("电脑 B · 按键接收客户端")); resize(760, 500);
+        auto layout = new QVBoxLayout(this);
+        layout->addWidget(new QLabel(QStringLiteral("填写电脑 A 的 IPv4 和端口，连接后逐条显示 A 端按键。")));
+        auto row = new QHBoxLayout;
+        host = new QLineEdit("127.0.0.1");
+        port = new QSpinBox; port->setRange(1, 65535); port->setValue(45454);
+        toggle = new QPushButton(QStringLiteral("连接"));
+        row->addWidget(new QLabel(QStringLiteral("服务端 IP："))); row->addWidget(host);
+        row->addWidget(new QLabel(QStringLiteral("端口："))); row->addWidget(port); row->addWidget(toggle); layout->addLayout(row);
+        status = new QLabel(QStringLiteral("未连接")); layout->addWidget(status);
+        log = new QPlainTextEdit; log->setReadOnly(true); log->setMaximumBlockCount(2000); layout->addWidget(log);
+        auto clear = new QPushButton(QStringLiteral("清空显示")); layout->addWidget(clear);
+        connect(clear, &QPushButton::clicked, log, &QPlainTextEdit::clear);
+        connect(toggle, &QPushButton::clicked, this, [this] {
+            if (socket.state() != QAbstractSocket::UnconnectedState) { socket.abort(); resetUi(); }
+            else connectTo(host->text().trimmed(), quint16(port->value()));
+        });
+        timeout.setSingleShot(true); timeout.setInterval(5000);
+        connect(&timeout, &QTimer::timeout, this, [this] { socket.abort(); resetUi(); log->appendPlainText(QStringLiteral("连接超时，请检查 IP、端口和网络。")); });
+        connect(&socket, &QTcpSocket::connected, this, [this] {
+            timeout.stop(); socket.setSocketOption(QAbstractSocket::LowDelayOption, 1);
+            status->setText(QStringLiteral("已连接 %1:%2").arg(socket.peerAddress().toString()).arg(socket.peerPort()));
+            log->appendPlainText(QStringLiteral("连接成功，等待按键……"));
+        });
+        connect(&socket, &QTcpSocket::disconnected, this, [this] { resetUi(); log->appendPlainText(QStringLiteral("连接已断开，可点击连接重试。")); });
+        connect(&socket, QOverload<QAbstractSocket::SocketError>::of(&QTcpSocket::error), this, [this](QAbstractSocket::SocketError) {
+            const auto error = socket.errorString(); socket.abort(); resetUi(); log->appendPlainText(QStringLiteral("网络错误：%1").arg(error));
+        });
+        socket.setReadBufferSize(8192);
+        connect(&socket, &QTcpSocket::readyRead, this, &ClientWindow::readFrames);
+    }
+    void connectTo(const QString &address, quint16 requestedPort)
+    {
+        if (address.isEmpty() || socket.state() != QAbstractSocket::UnconnectedState) return;
+        buffer.clear(); host->setEnabled(false); port->setEnabled(false); toggle->setText(QStringLiteral("断开"));
+        status->setText(QStringLiteral("连接中……")); timeout.start(); socket.connectToHost(address, requestedPort);
+    }
+    bool isConnected() const { return socket.state() == QAbstractSocket::ConnectedState; }
+signals:
+    void keyReceived(const QString &key);
+private:
+    void resetUi()
+    {
+        timeout.stop(); buffer.clear(); host->setEnabled(true); port->setEnabled(true);
+        toggle->setText(QStringLiteral("连接")); status->setText(QStringLiteral("未连接"));
+    }
+    void readFrames()
+    {
+        while (socket.bytesAvailable() > 0) {
+            buffer += socket.read(4096);
+            int end;
+            while ((end = buffer.indexOf('\n')) >= 0) {
+                QString key;
+                if (end > 4096 || !Protocol::decode(buffer.left(end), &key)) { protocolError(); return; }
+                buffer.remove(0, end + 1);
+                log->appendPlainText(QStringLiteral("%1  收到：%2").arg(QTime::currentTime().toString("HH:mm:ss.zzz"), key));
+                qInfo().noquote() << "Received:" << key;
+                emit keyReceived(key);
+            }
+            if (buffer.size() > 4096) { protocolError(); return; }
+        }
+    }
+    void protocolError() { socket.abort(); resetUi(); log->appendPlainText(QStringLiteral("收到无效或过长的数据，已断开连接。")); }
+    QTcpSocket socket;
+    QTimer timeout;
+    QByteArray buffer;
+    QLineEdit *host;
+    QSpinBox *port;
+    QPushButton *toggle;
+    QLabel *status;
+    QPlainTextEdit *log;
+};
+
