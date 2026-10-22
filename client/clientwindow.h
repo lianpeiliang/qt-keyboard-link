@@ -2,6 +2,7 @@
 #include <QtWidgets>
 #include <QtNetwork>
 #include "protocol.h"
+#include "keyboardinput.h"
 
 class ClientWindow : public QWidget {
     Q_OBJECT
@@ -20,6 +21,16 @@ public:
         row->addWidget(new QLabel(QStringLiteral("服务端 IP："))); row->addWidget(host);
         row->addWidget(new QLabel(QStringLiteral("端口："))); row->addWidget(port); row->addWidget(toggle); layout->addLayout(row);
         status = new QLabel(QStringLiteral("未连接")); layout->addWidget(status);
+        simulate = new QCheckBox(QStringLiteral("模拟键盘输入到当前前台窗口"));
+        simulate->setObjectName("simulateKeyboard");
+        simulate->setEnabled(false);
+        layout->addWidget(simulate);
+        auto inputHelp = new QLabel(QStringLiteral("连接后勾选上方开关，再切换到记事本等目标软件并放好光标。\n关闭开关时只打印按键；断开连接后开关自动关闭。"));
+        inputHelp->setWordWrap(true); layout->addWidget(inputHelp);
+        inputStatus = new QLabel(QStringLiteral("模拟输入：关闭（仅打印）")); layout->addWidget(inputStatus);
+        connect(simulate, &QCheckBox::toggled, this, [this](bool enabled) {
+            inputStatus->setText(enabled ? QStringLiteral("模拟输入：已开启，请切换到目标软件") : QStringLiteral("模拟输入：关闭（仅打印）"));
+        });
         log = new QPlainTextEdit; log->setReadOnly(true); log->setMaximumBlockCount(2000); layout->addWidget(log);
         auto clear = new QPushButton(QStringLiteral("清空显示")); layout->addWidget(clear);
         connect(clear, &QPushButton::clicked, log, &QPlainTextEdit::clear);
@@ -31,6 +42,7 @@ public:
         connect(&timeout, &QTimer::timeout, this, [this] { socket.abort(); resetUi(); log->appendPlainText(QStringLiteral("连接超时，请检查 IP、端口和网络。")); });
         connect(&socket, &QTcpSocket::connected, this, [this] {
             timeout.stop(); socket.setSocketOption(QAbstractSocket::LowDelayOption, 1);
+            simulate->setEnabled(true);
             status->setText(QStringLiteral("已连接 %1:%2").arg(socket.peerAddress().toString()).arg(socket.peerPort()));
             log->appendPlainText(QStringLiteral("连接成功，等待按键……"));
         });
@@ -53,6 +65,7 @@ signals:
 private:
     void resetUi()
     {
+        simulate->setChecked(false); simulate->setEnabled(false);
         timeout.stop(); buffer.clear(); host->setEnabled(true); port->setEnabled(true);
         toggle->setText(QStringLiteral("连接")); status->setText(QStringLiteral("未连接"));
     }
@@ -68,9 +81,40 @@ private:
                 log->appendPlainText(QStringLiteral("%1  收到：%2").arg(QTime::currentTime().toString("HH:mm:ss.zzz"), key));
                 qInfo().noquote() << "Received:" << key;
                 emit keyReceived(key);
+                simulateKey(key);
             }
             if (buffer.size() > 4096) { protocolError(); return; }
         }
+    }
+    void simulateKey(const QString &key)
+    {
+        if (!simulate->isChecked() || !isConnected()) return;
+        // Never edit this client's connection controls with incoming characters.
+        if (isActiveWindow()) {
+            inputStatus->setText(QStringLiteral("模拟输入：等待切换到目标软件（当前按键仅打印）"));
+            return;
+        }
+#ifdef Q_OS_WIN
+        if (!GetForegroundWindow()) {
+            inputStatus->setText(QStringLiteral("模拟输入：没有可用的前台窗口（当前按键仅打印）"));
+            return;
+        }
+        // A locally held modifier can turn otherwise literal input into a command.
+        if ((GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_MENU) |
+             GetAsyncKeyState(VK_SHIFT) | GetAsyncKeyState(VK_LWIN) |
+             GetAsyncKeyState(VK_RWIN)) & 0x8000) {
+            inputStatus->setText(QStringLiteral("模拟输入：请松开 B 端的修饰键（当前按键仅打印）"));
+            return;
+        }
+#endif
+        const auto result = KeyboardInput::sendKey(key);
+        if (!result.success) {
+            simulate->setChecked(false);
+            inputStatus->setText(QStringLiteral("模拟输入：失败，开关已关闭"));
+            log->appendPlainText(result.error);
+            return;
+        }
+        inputStatus->setText(QStringLiteral("模拟输入：已发送 %1").arg(key));
     }
     void protocolError() { socket.abort(); resetUi(); log->appendPlainText(QStringLiteral("收到无效或过长的数据，已断开连接。")); }
     QTcpSocket socket;
@@ -80,6 +124,8 @@ private:
     QSpinBox *port;
     QPushButton *toggle;
     QLabel *status;
+    QCheckBox *simulate;
+    QLabel *inputStatus;
     QPlainTextEdit *log;
 };
 

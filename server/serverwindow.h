@@ -41,6 +41,10 @@ private:
     {
         if (code == HC_ACTION && (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) && instance) {
             const auto event = reinterpret_cast<const KBDLLHOOKSTRUCT *>(data);
+            // Do not forward SendInput events back into a same-host client/server
+            // connection. Only physical key presses originate network messages.
+            if (event->flags & LLKHF_INJECTED)
+                return CallNextHookEx(nullptr, code, message, data);
             QString key;
             if (event->vkCode >= 'A' && event->vkCode <= 'Z')
                 key = QChar(ushort(event->vkCode + ('a' - 'A')));
@@ -71,7 +75,7 @@ public:
         setWindowTitle(QStringLiteral("电脑 A · 键盘服务端"));
         resize(760, 500);
         auto layout = new QVBoxLayout(this);
-        auto help = new QLabel(QStringLiteral("开始监听后，捕获本机全局按键 a～z、1～9（含小键盘）。\n字母统一为小写；长按会重复发送。客户端只显示按键，不模拟输入。"));
+        auto help = new QLabel(QStringLiteral("开始监听后，捕获本机全局按键 a～z、1～9（含小键盘）。\n字母统一为小写；长按会重复发送。客户端可开启模拟输入到前台软件。"));
         help->setWordWrap(true);
         layout->addWidget(help);
         QStringList ips;
