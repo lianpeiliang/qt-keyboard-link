@@ -129,7 +129,7 @@ private slots:
         QSKIP("Native input integration requires Windows.");
 #else
         if (modifiersPressed()) QSKIP("Release local modifiers before running native input tests.");
-        ServerWindow server;
+        ServerWindow server(nullptr, false);
         QVERIFY(server.start(0));
         ClientWindow client(nullptr, false);
         QSignalSpy received(&client, &ClientWindow::keyReceived);
@@ -270,7 +270,7 @@ private slots:
         const QNetworkProxy invalidProxy(QNetworkProxy::HttpCachingProxy, "127.0.0.1", 9);
         QNetworkProxy::setApplicationProxy(invalidProxy);
 
-        ServerWindow server;
+        ServerWindow server(nullptr, false);
         QVERIFY(server.start(0));
         ClientWindow client(nullptr, false);
         QSignalSpy received(&client, &ClientWindow::keyReceived);
@@ -293,7 +293,7 @@ private slots:
     }
     void broadcastAndRestart()
     {
-        ServerWindow server;
+        ServerWindow server(nullptr, false);
         QVERIFY(server.start(0)); // Also verifies Windows hook installation.
         ClientWindow first(nullptr, false), second(nullptr, false);
         QSignalSpy one(&first, &ClientWindow::keyReceived), two(&second, &ClientWindow::keyReceived);

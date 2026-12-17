@@ -7,6 +7,7 @@
 #include "uitheme.h"
 #include <functional>
 #include <QPointer>
+#include <QSettings>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -84,7 +85,8 @@ private:
 class ServerWindow : public QWidget {
     Q_OBJECT
 public:
-    explicit ServerWindow(QWidget *parent = nullptr) : QWidget(parent), listener(this), hook(this)
+    explicit ServerWindow(QWidget *parent = nullptr, bool persistPreferences = true)
+        : QWidget(parent), listener(this), hook(this), persistPreferences(persistPreferences)
     {
         // Listen directly on this computer, independently of global proxy settings.
         listener.setProxy(QNetworkProxy::NoProxy);
@@ -231,6 +233,11 @@ public:
         });
         connect(&hook, &KeyboardHook::keyPressed, this, &ServerWindow::sendKey);
         connect(&hook, &KeyboardHook::emergencyStop, this, [this] { mouseEnabled->setChecked(false); });
+        loadPreferences();
+        connect(crossingEnabled, &QCheckBox::toggled, this, [this] { savePreferences(); });
+        connect(monitorChoice, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] { savePreferences(); });
+        connect(directionChoice, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] { savePreferences(); });
+        connect(sensitivity, QOverload<int>::of(&QSpinBox::valueChanged), this, [this] { savePreferences(); });
     }
     ~ServerWindow() override { stop(); }
     bool start(quint16 requestedPort)
@@ -270,6 +277,34 @@ public slots:
         append(QStringLiteral("%1  发送：%2  客户端：%3").arg(QTime::currentTime().toString("HH:mm:ss.zzz"), key).arg(clients.size()));
     }
 private:
+    void loadPreferences()
+    {
+        if (!persistPreferences) return;
+        QSettings settings(QStringLiteral("QtKeyboardLink"), QStringLiteral("Server"));
+        sensitivity->setValue(settings.value(QStringLiteral("kvm/sensitivity"), 100).toInt());
+        const int direction = settings.value(QStringLiteral("crossing/direction"), 1).toInt();
+        const int directionIndex = directionChoice->findData(direction);
+        if (directionIndex >= 0) directionChoice->setCurrentIndex(directionIndex);
+#ifdef Q_OS_WIN
+        const QString monitor = settings.value(QStringLiteral("crossing/monitor")).toString();
+        const int monitorIndex = monitor.isEmpty() ? monitorChoice->currentIndex() : monitorChoice->findData(monitor);
+        if (monitorIndex >= 0) monitorChoice->setCurrentIndex(monitorIndex);
+        const bool requested = settings.value(QStringLiteral("crossing/enabled"), false).toBool();
+        crossingEnabled->setChecked(requested && monitorIndex >= 0);
+        if (requested && monitorIndex < 0)
+            append(QStringLiteral("上次选择的显示器不可用，已暂时关闭边缘穿越，请重新选择显示器。"));
+#endif
+    }
+    void savePreferences()
+    {
+        if (!persistPreferences) return;
+        QSettings settings(QStringLiteral("QtKeyboardLink"), QStringLiteral("Server"));
+        settings.setValue(QStringLiteral("crossing/enabled"), crossingEnabled->isChecked());
+        settings.setValue(QStringLiteral("crossing/monitor"), monitorChoice->currentData());
+        settings.setValue(QStringLiteral("crossing/direction"), directionChoice->currentData());
+        settings.setValue(QStringLiteral("kvm/sensitivity"), sensitivity->value());
+        settings.sync();
+    }
 #ifdef Q_OS_WIN
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     bool nativeEvent(const QByteArray &type, void *message, qintptr *result) override
@@ -345,6 +380,10 @@ private:
         int index = monitorChoice->findData(selected);
         monitorChoice->setCurrentIndex(index >= 0 ? index : preferred);
         monitorChoice->blockSignals(false);
+        if (!selected.isEmpty() && index < 0 && crossingEnabled->isChecked()) {
+            crossingEnabled->setChecked(false);
+            append(QStringLiteral("所选显示器已断开，边缘穿越已关闭。"));
+        }
         resetEdge();
     }
     void checkWindowsEdge()
@@ -513,6 +552,7 @@ private:
     QComboBox *directionChoice;
     QLabel *kvmStatus;
     QSpinBox *sensitivity;
+    bool persistPreferences;
     void append(const QString &text) { log->appendPlainText(text); }
     void updateStatus()
     {
