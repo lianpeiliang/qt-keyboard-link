@@ -65,15 +65,19 @@ inline void hero(QVBoxLayout *layout, const QString &brand, const QString &title
 {
     auto frame = new QFrame;
     frame->setObjectName("hero");
-    auto box = new QVBoxLayout(frame);
-    box->setContentsMargins(20, 15, 20, 16);
+    auto row = new QHBoxLayout(frame);
+    row->setContentsMargins(20, 15, 20, 16);
+    row->setSpacing(16);
+    auto box = new QVBoxLayout;
     box->setSpacing(4);
     box->addWidget(label(brand, "brand"));
     box->addWidget(label(title, "heroTitle"));
+    row->addLayout(box);
+    row->addStretch(1);
     auto hint = label(description, "heroText");
     hint->setWordWrap(true);
-    hint->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    box->addWidget(hint);
+    hint->setAlignment(Qt::AlignRight | Qt::AlignBottom);
+    row->addWidget(hint, 1, Qt::AlignBottom);
     layout->addWidget(frame);
 }
 inline QVBoxLayout *panel(QVBoxLayout *layout, const QString &title)
