@@ -26,6 +26,25 @@ private:
     }
 #endif
 private slots:
+    void mouseProtocolValidation()
+    {
+        MouseProtocol::Event original;
+        original.kind = "down"; original.x = 1234; original.y = 9876; original.value = 1;
+        const auto object = QJsonDocument::fromJson(MouseProtocol::encode(original)).object();
+        MouseProtocol::Event decoded;
+        QVERIFY(MouseProtocol::decode(object, &decoded));
+        QCOMPARE(decoded.kind, original.kind);
+        QCOMPARE(decoded.x, original.x);
+        QCOMPARE(decoded.y, original.y);
+        QCOMPARE(decoded.value, original.value);
+        auto invalid = object;
+        invalid["x"] = 10001;
+        QVERIFY(!MouseProtocol::decode(invalid, &decoded));
+        invalid = object;
+        invalid["value"] = 4;
+        QVERIFY(!MouseProtocol::decode(invalid, &decoded));
+    }
+
     void simulationSwitchLifecycle()
     {
         QTcpServer fake;

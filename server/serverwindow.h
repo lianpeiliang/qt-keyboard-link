@@ -2,6 +2,7 @@
 #include <QtWidgets>
 #include <QtNetwork>
 #include "protocol.h"
+#include "mousehook.h"
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -33,6 +34,7 @@ public:
     }
 signals:
     void keyPressed(const QString &key);
+    void emergencyStop();
 private:
 #ifdef Q_OS_WIN
     HHOOK hook = nullptr;
@@ -41,6 +43,8 @@ private:
     {
         if (code == HC_ACTION && (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) && instance) {
             const auto event = reinterpret_cast<const KBDLLHOOKSTRUCT *>(data);
+            if (event->vkCode == VK_F8 && !(event->flags & LLKHF_INJECTED))
+                QMetaObject::invokeMethod(instance, "emergencyStop", Qt::QueuedConnection);
             // Do not forward SendInput events back into a same-host client/server
             // connection. Only physical key presses originate network messages.
             if (event->flags & LLKHF_INJECTED)
@@ -89,6 +93,41 @@ public:
         toggle = new QPushButton(QStringLiteral("开始监听"));
         row->addWidget(new QLabel(QStringLiteral("端口："))); row->addWidget(port); row->addWidget(toggle); row->addStretch();
         layout->addLayout(row);
+        auto mouseRow = new QHBoxLayout;
+        mouseToken = new QLineEdit;
+        mouseToken->setEchoMode(QLineEdit::Password);
+        mouseToken->setPlaceholderText(QStringLiteral("两端填写相同密钥（至少12字符）"));
+        mouseEnabled = new QCheckBox(QStringLiteral("共享鼠标（F8 停止）"));
+        mouseEnabled->setEnabled(false);
+        mouseRow->addWidget(mouseToken); mouseRow->addWidget(mouseEnabled); layout->addLayout(mouseRow);
+        connect(mouseEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
+            if (enabled && (mouseToken->text().size() < 12 || !mouseHook.start())) {
+                append(QStringLiteral("鼠标共享启动失败，请检查密钥和 Windows 钩子。"));
+                mouseEnabled->setChecked(false); return;
+            }
+            if (!enabled) {
+                mouseHook.stop();
+                MouseProtocol::Event stop; stop.kind = "stop";
+                const auto frame = MouseProtocol::encode(stop);
+                const auto current = clients;
+                for (auto socket : current) {
+                    if (socket->property("mouseAuthorized").toBool()) socket->write(frame);
+                    socket->setProperty("mouseAuthorized", false);
+                }
+            }
+            mouseToken->setEnabled(!enabled);
+        });
+        mouseHook.received = [this](const MouseProtocol::Event &event) {
+            QMetaObject::invokeMethod(this, [this, event] {
+                if (!mouseEnabled->isChecked() || !listener.isListening()) return;
+                const auto frame = MouseProtocol::encode(event);
+                const auto current = clients;
+                for (auto socket : current) {
+                    if (!socket->property("mouseAuthorized").toBool()) continue;
+                    if (socket->bytesToWrite() > 64 * 1024 || socket->write(frame) < 0) socket->abort();
+                }
+            }, Qt::QueuedConnection);
+        };
         status = new QLabel(QStringLiteral("未监听；键盘捕获未开启")); layout->addWidget(status);
         log = new QPlainTextEdit; log->setReadOnly(true); log->setMaximumBlockCount(2000); layout->addWidget(log);
         auto clear = new QPushButton(QStringLiteral("清空显示")); layout->addWidget(clear);
@@ -103,13 +142,28 @@ public:
                 connect(socket, &QTcpSocket::disconnected, this, [this, socket] {
                     clients.remove(socket); socket->deleteLater(); updateStatus(); append(QStringLiteral("客户端已断开"));
                 });
-                // This protocol is one-way; discard unexpected inbound data in bounded chunks.
+                // Only mouse authorization messages are accepted from clients.
                 socket->setReadBufferSize(4096);
-                connect(socket, &QTcpSocket::readyRead, socket, [socket] { socket->readAll(); });
+                connect(socket, &QTcpSocket::readyRead, this, [this, socket] {
+                    QByteArray pending = socket->property("authBuffer").toByteArray();
+                    pending += socket->readAll();
+                    int end;
+                    while ((end = pending.indexOf('\n')) >= 0) {
+                        const auto object = QJsonDocument::fromJson(pending.left(end)).object();
+                        pending.remove(0, end + 1);
+                        const bool authorized = mouseEnabled->isChecked() &&
+                            object.value("type").toString() == "mouse_auth" &&
+                            object.value("token").toString() == mouseToken->text();
+                        socket->setProperty("mouseAuthorized", authorized);
+                    }
+                    if (pending.size() > 4096) { socket->abort(); return; }
+                    socket->setProperty("authBuffer", pending);
+                });
                 updateStatus();
             }
         });
         connect(&hook, &KeyboardHook::keyPressed, this, &ServerWindow::sendKey);
+        connect(&hook, &KeyboardHook::emergencyStop, this, [this] { mouseEnabled->setChecked(false); });
     }
     ~ServerWindow() override { stop(); }
     bool start(quint16 requestedPort)
@@ -121,12 +175,13 @@ public:
         if (!hook.start()) {
             listener.close(); append(QStringLiteral("无法安装 Windows 键盘钩子，已停止监听。")); return false;
         }
-        port->setEnabled(false); toggle->setText(QStringLiteral("停止监听")); updateStatus(); return true;
+        port->setEnabled(false); mouseEnabled->setEnabled(true); toggle->setText(QStringLiteral("停止监听")); updateStatus(); return true;
     }
     quint16 listeningPort() const { return listener.serverPort(); }
     int clientCount() const { return clients.size(); }
     void stop()
     {
+        mouseEnabled->setChecked(false); mouseEnabled->setEnabled(false); mouseHook.stop();
         hook.stop(); listener.close();
         const auto current = clients;
         clients.clear();
@@ -150,6 +205,9 @@ private:
     void updateStatus() { status->setText(listener.isListening() ? QStringLiteral("监听中 · 端口 %1 · 客户端 %2 · 全局键盘捕获已开启").arg(listener.serverPort()).arg(clients.size()) : QStringLiteral("未监听；键盘捕获未开启")); }
     QTcpServer listener;
     KeyboardHook hook;
+    MouseHook mouseHook;
+    QLineEdit *mouseToken;
+    QCheckBox *mouseEnabled;
     QSet<QTcpSocket *> clients;
     QSpinBox *port;
     QPushButton *toggle;

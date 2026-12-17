@@ -3,6 +3,7 @@
 #include <QtNetwork>
 #include "protocol.h"
 #include "keyboardinput.h"
+#include "mouseinput.h"
 
 class ClientWindow : public QWidget {
     Q_OBJECT
@@ -28,6 +29,23 @@ public:
         auto inputHelp = new QLabel(QStringLiteral("连接后勾选上方开关，再切换到记事本等目标软件并放好光标。\n关闭开关时只打印按键；断开连接后开关自动关闭。"));
         inputHelp->setWordWrap(true); layout->addWidget(inputHelp);
         inputStatus = new QLabel(QStringLiteral("模拟输入：关闭（仅打印）")); layout->addWidget(inputStatus);
+        auto mouseRow = new QHBoxLayout;
+        mouseToken = new QLineEdit;
+        mouseToken->setEchoMode(QLineEdit::Password);
+        mouseToken->setPlaceholderText(QStringLiteral("输入服务端鼠标密钥"));
+        mouseEnabled = new QCheckBox(QStringLiteral("允许远程鼠标"));
+        mouseEnabled->setEnabled(false);
+        mouseRow->addWidget(mouseToken); mouseRow->addWidget(mouseEnabled); layout->addLayout(mouseRow);
+        connect(mouseEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
+            if (enabled && (mouseToken->text().size() < 12 || !mouseInput.available())) {
+                log->appendPlainText(QStringLiteral("需要至少12字符密钥及受支持的鼠标输入环境。"));
+                mouseEnabled->setChecked(false); return;
+            }
+            mouseToken->setEnabled(!enabled);
+            if (socket.state() == QAbstractSocket::ConnectedState)
+                socket.write(MouseProtocol::authorization(enabled ? mouseToken->text() : QString()));
+            if (!enabled) mouseInput.release();
+        });
         connect(simulate, &QCheckBox::toggled, this, [this](bool enabled) {
             inputStatus->setText(enabled ? QStringLiteral("模拟输入：已开启，请切换到目标软件") : QStringLiteral("模拟输入：关闭（仅打印）"));
         });
@@ -43,6 +61,7 @@ public:
         connect(&socket, &QTcpSocket::connected, this, [this] {
             timeout.stop(); socket.setSocketOption(QAbstractSocket::LowDelayOption, 1);
             simulate->setEnabled(true);
+            mouseEnabled->setEnabled(true);
             status->setText(QStringLiteral("已连接 %1:%2").arg(socket.peerAddress().toString()).arg(socket.peerPort()));
             log->appendPlainText(QStringLiteral("连接成功，等待按键……"));
         });
@@ -66,6 +85,7 @@ private:
     void resetUi()
     {
         simulate->setChecked(false); simulate->setEnabled(false);
+        mouseEnabled->setChecked(false); mouseEnabled->setEnabled(false); mouseInput.release();
         timeout.stop(); buffer.clear(); host->setEnabled(true); port->setEnabled(true);
         toggle->setText(QStringLiteral("连接")); status->setText(QStringLiteral("未连接"));
     }
@@ -75,6 +95,22 @@ private:
             buffer += socket.read(4096);
             int end;
             while ((end = buffer.indexOf('\n')) >= 0) {
+                if (end <= 4096) {
+                    const auto object = QJsonDocument::fromJson(buffer.left(end)).object();
+                    if (object.value("type").toString() == "mouse") {
+                        MouseProtocol::Event event;
+                        if (!MouseProtocol::decode(object, &event)) { protocolError(); return; }
+                        buffer.remove(0, end + 1);
+                        if (mouseEnabled->isChecked()) {
+                            if (event.kind == "stop") mouseEnabled->setChecked(false);
+                            else if (!mouseInput.send(event)) {
+                                mouseEnabled->setChecked(false);
+                                log->appendPlainText(QStringLiteral("鼠标输入失败，已关闭共享。"));
+                            }
+                        }
+                        continue;
+                    }
+                }
                 QString key;
                 if (end > 4096 || !Protocol::decode(buffer.left(end), &key)) { protocolError(); return; }
                 buffer.remove(0, end + 1);
@@ -125,6 +161,9 @@ private:
     QPushButton *toggle;
     QLabel *status;
     QCheckBox *simulate;
+    QLineEdit *mouseToken;
+    QCheckBox *mouseEnabled;
+    MouseInput mouseInput;
     QLabel *inputStatus;
     QPlainTextEdit *log;
 };
