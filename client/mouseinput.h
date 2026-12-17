@@ -65,6 +65,27 @@ public:
     bool wheel(int direction) {
         return available() && button(direction > 0 ? 4 : 5, true) && button(direction > 0 ? 4 : 5, false);
     }
+    bool position(int x, int y) { return available() && move(x, y); }
+    bool pointerPosition(int *x, int *y, int *width, int *height) {
+        if (!available()) return false;
+#ifdef Q_OS_WIN
+        POINT p;
+        if (!GetCursorPos(&p)) return false;
+        *x = p.x; *y = p.y;
+        *width = GetSystemMetrics(SM_CXSCREEN); *height = GetSystemMetrics(SM_CYSCREEN);
+#elif defined(HAVE_XTEST)
+        Window root, child;
+        int rx, ry, wx, wy; unsigned int mask;
+        int screen = DefaultScreen(display);
+        if (!XQueryPointer(display, RootWindow(display, screen), &root, &child,
+                           &rx, &ry, &wx, &wy, &mask)) return false;
+        *x = rx; *y = ry;
+        *width = DisplayWidth(display, screen); *height = DisplayHeight(display, screen);
+#else
+        Q_UNUSED(x); Q_UNUSED(y); Q_UNUSED(width); Q_UNUSED(height); return false;
+#endif
+        return *width > 1 && *height > 1;
+    }
 #ifdef HAVE_XTEST
     bool keyByName(const char *name, bool down) {
         if (!available()) return false;

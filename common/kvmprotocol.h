@@ -37,6 +37,7 @@ inline bool decode(const QJsonObject &o, Event *e)
     if (e->kind == "key") return e->value >= 1 && e->value <= 254;
     if (e->kind == "button") return e->value >= 1 && e->value <= 3;
     if (e->kind == "wheel") return e->value == 1 || e->value == -1;
+    if (e->kind == "enter") return (e->value == 1 || e->value == -1) && e->y >= 0 && e->y <= 10000;
     return e->kind == "stop";
 }
 }

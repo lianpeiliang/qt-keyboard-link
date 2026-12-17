@@ -114,6 +114,29 @@ public:
         sensitivity->setRange(10, 200); sensitivity->setValue(100);
         sensitivityRow->addWidget(sensitivity); sensitivityRow->addStretch();
         layout->addLayout(sensitivityRow);
+        auto crossingRow = new QHBoxLayout;
+        crossingEnabled = new QCheckBox(QStringLiteral("启用边缘穿越"));
+        monitorChoice = new QComboBox;
+        directionChoice = new QComboBox;
+        directionChoice->addItem(QStringLiteral("从右边进入麒麟"), 1);
+        directionChoice->addItem(QStringLiteral("从左边进入麒麟"), -1);
+        crossingRow->addWidget(crossingEnabled); crossingRow->addWidget(monitorChoice);
+        crossingRow->addWidget(directionChoice); crossingRow->addStretch();
+        layout->addLayout(crossingRow);
+#ifdef Q_OS_WIN
+        refreshMonitors();
+        edgeTimer.setInterval(25);
+        connect(&edgeTimer, &QTimer::timeout, this, [this] { checkWindowsEdge(); });
+        edgeTimer.start();
+#else
+        crossingEnabled->setEnabled(false);
+#endif
+        connect(crossingEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
+            resetEdge();
+            if (!enabled && crossingActive) leaveKvm();
+        });
+        connect(monitorChoice, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] { resetEdge(); });
+        connect(directionChoice, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] { resetEdge(); });
         kvmStatus = new QLabel(QStringLiteral("KVM：Windows · Alt+4 切换，Alt+3 或 F8 返回"));
         layout->addWidget(kvmStatus);
 #ifdef Q_OS_WIN
@@ -176,6 +199,13 @@ public:
                             socket->setProperty("kvmReady", ready);
                             if (!ready && kvmTarget == socket) leaveKvm();
                         }
+                        if (object.value("type").toString() == "kvm_return" &&
+                            crossingActive && kvmTarget == socket) {
+#ifdef Q_OS_WIN
+                            int y = qBound(0, object.value("y").toInt(5000), 10000);
+                            returnFromCrossing(y);
+#endif
+                        }
                     }
                     if (pending.size() > 4096) { socket->abort(); return; }
                     socket->setProperty("kvmBuffer", pending);
@@ -202,6 +232,7 @@ public:
     int clientCount() const { return clients.size(); }
     void stop()
     {
+        resetEdge();
         leaveKvm();
         mouseEnabled->setChecked(false); mouseEnabled->setEnabled(false); mouseHook.stop();
         hook.stop(); listener.close();
@@ -231,6 +262,12 @@ private:
 #endif
     {
         auto msg = static_cast<MSG *>(message);
+        if (msg->message == WM_DISPLAYCHANGE) {
+            QTimer::singleShot(0, this, [this] {
+                if (crossingActive) leaveKvm();
+                refreshMonitors();
+            });
+        }
         if (msg->message == WM_INPUT && kvmTarget) {
             RAWINPUT input = {};
             UINT size = sizeof(input);
@@ -258,6 +295,81 @@ private:
         device.hwndTarget = enable ? reinterpret_cast<HWND>(winId()) : nullptr;
         return RegisterRawInputDevices(&device, 1, sizeof(device)) != FALSE;
     }
+    struct MonitorInfo { QString name; QRect rect; bool primary; };
+    static BOOL CALLBACK collectMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM data)
+    {
+        auto list = reinterpret_cast<QVector<MonitorInfo> *>(data);
+        MONITORINFOEXW info = {};
+        info.cbSize = sizeof(info);
+        if (GetMonitorInfoW(monitor, reinterpret_cast<MONITORINFO *>(&info))) {
+            const RECT r = info.rcMonitor;
+            MonitorInfo item;
+            item.name = QString::fromWCharArray(info.szDevice);
+            item.rect = QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
+            item.primary = (info.dwFlags & MONITORINFOF_PRIMARY) != 0;
+            list->append(item);
+        }
+        return TRUE;
+    }
+    void refreshMonitors()
+    {
+        QString selected = monitorChoice->currentData().toString();
+        QVector<MonitorInfo> found;
+        EnumDisplayMonitors(nullptr, nullptr, collectMonitor, reinterpret_cast<LPARAM>(&found));
+        monitors = found;
+        monitorChoice->blockSignals(true);
+        monitorChoice->clear();
+        int preferred = 0;
+        for (int i = 0; i < monitors.size(); ++i) {
+            const auto &m = monitors.at(i);
+            monitorChoice->addItem(QStringLiteral("%1 · %2×%3%4").arg(m.name)
+                .arg(m.rect.width()).arg(m.rect.height()).arg(m.primary ? QStringLiteral(" 主屏") : QString()), m.name);
+            if (m.primary) preferred = i;
+        }
+        int index = monitorChoice->findData(selected);
+        monitorChoice->setCurrentIndex(index >= 0 ? index : preferred);
+        monitorChoice->blockSignals(false);
+        resetEdge();
+    }
+    void checkWindowsEdge()
+    {
+        if (!crossingEnabled->isChecked() || !listener.isListening() || kvmTarget ||
+            monitorChoice->currentIndex() < 0 || monitorChoice->currentIndex() >= monitors.size()) {
+            resetEdge(); return;
+        }
+        POINT p;
+        if (!GetCursorPos(&p)) return;
+        const QRect r = monitors.at(monitorChoice->currentIndex()).rect;
+        const int direction = directionChoice->currentData().toInt();
+        const int distance = direction > 0 ? r.right() - p.x : p.x - r.left();
+        const bool inside = r.contains(p.x, p.y);
+        if (inside && distance > 48) edgeArmed = true;
+        const bool crossed = haveLastPoint && r.contains(lastPoint) && p.y >= r.top() && p.y <= r.bottom() &&
+            (direction > 0 ? lastPoint.x() <= r.right() && p.x > r.right()
+                           : lastPoint.x() >= r.left() && p.x < r.left());
+        if (edgeArmed && ((inside && distance <= 1) || crossed)) ++edgeTicks;
+        else edgeTicks = 0;
+        lastPoint = QPoint(p.x, p.y); haveLastPoint = true;
+        if (!edgeArmed || (!crossed && edgeTicks < 5)) return;
+        if ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) |
+             GetAsyncKeyState(VK_MBUTTON)) & 0x8000) { resetEdge(); return; }
+        resetEdge();
+        enterKvm();
+        if (!kvmTarget) return;
+        crossingActive = true; crossingRect = r; crossingDirection = direction;
+        KvmProtocol::Event enter; enter.kind = "enter"; enter.value = direction;
+        enter.y = qBound(0, int(10000LL * (p.y - r.top()) / qMax(1, r.height() - 1)), 10000);
+        kvmTarget->write(KvmProtocol::encode(enter));
+    }
+    void returnFromCrossing(int y)
+    {
+        const QRect r = crossingRect;
+        const int direction = crossingDirection;
+        leaveKvm();
+        const int x = direction > 0 ? r.right() - 60 : r.left() + 60;
+        SetCursorPos(x, r.top() + int(1LL * y * (r.height() - 1) / 10000));
+        resetEdge();
+    }
 #endif
     void sendKvm(const KvmProtocol::Event &event)
     {
@@ -274,6 +386,8 @@ private:
         if (!kvmTarget) return;
         auto target = kvmTarget;
         kvmTarget.clear();
+        crossingActive = false;
+        resetEdge();
         KvmProtocol::Event stop; stop.kind = "stop";
         if (target && target->state() == QAbstractSocket::ConnectedState)
             target->write(KvmProtocol::encode(stop));
@@ -360,6 +474,20 @@ private:
     bool entryAltUp = false;
 #endif
     QPointer<QTcpSocket> kvmTarget;
+    void resetEdge() { edgeArmed = false; edgeTicks = 0; haveLastPoint = false; }
+    bool crossingActive = false;
+    bool edgeArmed = false, haveLastPoint = false;
+    int edgeTicks = 0;
+    QPoint lastPoint;
+    QTimer edgeTimer;
+#ifdef Q_OS_WIN
+    QVector<MonitorInfo> monitors;
+    QRect crossingRect;
+    int crossingDirection = 0;
+#endif
+    QCheckBox *crossingEnabled;
+    QComboBox *monitorChoice;
+    QComboBox *directionChoice;
     QLabel *kvmStatus;
     QSpinBox *sensitivity;
     void append(const QString &text) { log->appendPlainText(text); }

@@ -47,13 +47,15 @@ public:
         kvmEnabled = new QCheckBox(QStringLiteral("允许 KVM 键鼠控制（Alt+4 切入）"));
         kvmEnabled->setEnabled(false);
         layout->addWidget(kvmEnabled);
+        connect(&crossingTimer, &QTimer::timeout, this, [this] { checkCrossing(); });
+        crossingTimer.setInterval(40);
         connect(kvmEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
             if (enabled && !mouseInput.available()) {
                 kvmEnabled->setChecked(false);
                 log->appendPlainText(QStringLiteral("当前环境不支持 KVM 输入。"));
                 return;
             }
-            if (!enabled) { kvmKeyboard.release(); mouseInput.release(); }
+            if (!enabled) { stopCrossing(); kvmKeyboard.release(); mouseInput.release(); }
             if (socket.state() == QAbstractSocket::ConnectedState) {
                 QJsonObject ready;
                 ready["type"] = "kvm_ready"; ready["ready"] = enabled;
@@ -126,6 +128,7 @@ private:
         mouseEnabled->setChecked(false); mouseEnabled->setEnabled(false); mouseInput.release();
         kvmEnabled->setChecked(false); kvmEnabled->setEnabled(false);
         kvmKeyboard.release();
+        stopCrossing();
         timeout.stop(); buffer.clear(); host->setEnabled(true); port->setEnabled(true);
         toggle->setText(QStringLiteral("连接")); status->setText(QStringLiteral("未连接"));
     }
@@ -143,7 +146,13 @@ private:
                         buffer.remove(0, end + 1);
                         if (kvmEnabled->isChecked()) {
                             bool ok = true;
-                            if (event.kind == "stop") { kvmKeyboard.release(); mouseInput.release(); }
+                            if (event.kind == "stop") { stopCrossing(); kvmKeyboard.release(); mouseInput.release(); }
+                            else if (event.kind == "enter") {
+                                crossingDirection = event.value;
+                                crossingArmed = false; edgeTicks = 0;
+                                ok = mouseInput.position(event.value > 0 ? 100 : 9900, event.y);
+                                if (ok) crossingTimer.start();
+                            }
                             else if (event.kind == "key") ok = kvmKeyboard.send(event);
                             else if (event.kind == "move") ok = mouseInput.relative(event.x, event.y);
                             else if (event.kind == "button") ok = mouseInput.setButton(event.value, event.down);
@@ -210,6 +219,26 @@ private:
         }
         inputStatus->setText(QStringLiteral("模拟输入：已发送 %1").arg(key));
     }
+    void stopCrossing()
+    {
+        crossingTimer.stop(); crossingDirection = 0; crossingArmed = false; edgeTicks = 0;
+    }
+    void checkCrossing()
+    {
+        int x, y, w, h;
+        if (!crossingDirection || !kvmEnabled->isChecked() || !isConnected()) { stopCrossing(); return; }
+        if (!mouseInput.pointerPosition(&x, &y, &w, &h)) return;
+        const int distance = crossingDirection > 0 ? x : w - 1 - x;
+        if (distance > qMax(4, w / 200)) crossingArmed = true;
+        if (crossingArmed && distance <= 2) ++edgeTicks;
+        else edgeTicks = 0;
+        if (edgeTicks < 4) return;
+        QJsonObject reply;
+        reply["type"] = "kvm_return";
+        reply["y"] = qBound(0, int(10000LL * y / (h - 1)), 10000);
+        socket.write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n');
+        stopCrossing();
+    }
     void protocolError() { socket.abort(); resetUi(); log->appendPlainText(QStringLiteral("收到无效或过长的数据，已断开连接。")); }
     QTcpSocket socket;
     QTimer timeout;
@@ -225,6 +254,10 @@ private:
     MouseInput mouseInput;
     KvmKeyboard kvmKeyboard{mouseInput};
     QCheckBox *kvmEnabled;
+    QTimer crossingTimer;
+    int crossingDirection = 0;
+    int edgeTicks = 0;
+    bool crossingArmed = false;
     QLabel *inputStatus;
     QPlainTextEdit *log;
 };

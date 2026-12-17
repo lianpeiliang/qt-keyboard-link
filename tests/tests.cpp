@@ -37,6 +37,11 @@ private slots:
         QCOMPARE(decoded.y, 35);
         object["x"] = 40000;
         QVERIFY(!KvmProtocol::decode(object, &decoded));
+        original.kind = "enter"; original.value = -1; original.y = 4200;
+        object = QJsonDocument::fromJson(KvmProtocol::encode(original)).object();
+        QVERIFY(KvmProtocol::decode(object, &decoded));
+        QCOMPARE(decoded.value, -1);
+        QCOMPARE(decoded.y, 4200);
     }
 
     void mouseProtocolValidation()
