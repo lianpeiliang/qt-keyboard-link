@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/theme">
+        <file alias="up.png">theme/up.png</file>
+        <file alias="down.png">theme/down.png</file>
+    </qresource>
+</RCC>
