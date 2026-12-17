@@ -5,6 +5,7 @@
 #include "protocol.h"
 #include "keyboardinput.h"
 #include "mouseinput.h"
+#include "kvmkeyboard.h"
 
 class ClientWindow : public QWidget {
     Q_OBJECT
@@ -43,6 +44,22 @@ public:
         mouseEnabled = new QCheckBox(QStringLiteral("允许远程鼠标"));
         mouseEnabled->setEnabled(false);
         mouseRow->addWidget(mouseEnabled); mouseRow->addStretch(); layout->addLayout(mouseRow);
+        kvmEnabled = new QCheckBox(QStringLiteral("允许 KVM 键鼠控制（Alt+4 切入）"));
+        kvmEnabled->setEnabled(false);
+        layout->addWidget(kvmEnabled);
+        connect(kvmEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
+            if (enabled && !mouseInput.available()) {
+                kvmEnabled->setChecked(false);
+                log->appendPlainText(QStringLiteral("当前环境不支持 KVM 输入。"));
+                return;
+            }
+            if (!enabled) { kvmKeyboard.release(); mouseInput.release(); }
+            if (socket.state() == QAbstractSocket::ConnectedState) {
+                QJsonObject ready;
+                ready["type"] = "kvm_ready"; ready["ready"] = enabled;
+                socket.write(QJsonDocument(ready).toJson(QJsonDocument::Compact) + '\n');
+            }
+        });
         connect(mouseEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
             if (enabled && !mouseInput.available()) {
                 log->appendPlainText(QStringLiteral("当前环境不支持鼠标模拟输入。"));
@@ -67,6 +84,7 @@ public:
             rememberAddress(requestedAddress);
             simulate->setEnabled(true);
             mouseEnabled->setEnabled(true);
+            kvmEnabled->setEnabled(true);
             status->setText(QStringLiteral("已连接 %1:%2").arg(socket.peerAddress().toString()).arg(socket.peerPort()));
             log->appendPlainText(QStringLiteral("连接成功，等待按键……"));
         });
@@ -106,6 +124,8 @@ private:
     {
         simulate->setChecked(false); simulate->setEnabled(false);
         mouseEnabled->setChecked(false); mouseEnabled->setEnabled(false); mouseInput.release();
+        kvmEnabled->setChecked(false); kvmEnabled->setEnabled(false);
+        kvmKeyboard.release();
         timeout.stop(); buffer.clear(); host->setEnabled(true); port->setEnabled(true);
         toggle->setText(QStringLiteral("连接")); status->setText(QStringLiteral("未连接"));
     }
@@ -117,6 +137,24 @@ private:
             while ((end = buffer.indexOf('\n')) >= 0) {
                 if (end <= 4096) {
                     const auto object = QJsonDocument::fromJson(buffer.left(end)).object();
+                    if (object.value("type").toString() == "kvm") {
+                        KvmProtocol::Event event;
+                        if (!KvmProtocol::decode(object, &event)) { protocolError(); return; }
+                        buffer.remove(0, end + 1);
+                        if (kvmEnabled->isChecked()) {
+                            bool ok = true;
+                            if (event.kind == "stop") { kvmKeyboard.release(); mouseInput.release(); }
+                            else if (event.kind == "key") ok = kvmKeyboard.send(event);
+                            else if (event.kind == "move") ok = mouseInput.relative(event.x, event.y);
+                            else if (event.kind == "button") ok = mouseInput.setButton(event.value, event.down);
+                            else if (event.kind == "wheel") ok = mouseInput.wheel(event.value);
+                            if (!ok) {
+                                kvmEnabled->setChecked(false);
+                                log->appendPlainText(QStringLiteral("KVM 输入失败，已关闭控制。"));
+                            }
+                        }
+                        continue;
+                    }
                     if (object.value("type").toString() == "mouse") {
                         MouseProtocol::Event event;
                         if (!MouseProtocol::decode(object, &event)) { protocolError(); return; }
@@ -185,6 +223,8 @@ private:
     QCheckBox *simulate;
     QCheckBox *mouseEnabled;
     MouseInput mouseInput;
+    KvmKeyboard kvmKeyboard{mouseInput};
+    QCheckBox *kvmEnabled;
     QLabel *inputStatus;
     QPlainTextEdit *log;
 };

@@ -8,6 +8,9 @@
 class MouseHook {
 public:
     std::function<void(const MouseProtocol::Event &)> received;
+#ifdef Q_OS_WIN
+    std::function<bool(WPARAM, const MSLLHOOKSTRUCT *)> exclusive;
+#endif
     ~MouseHook() { stop(); }
     bool start() {
 #ifdef Q_OS_WIN
@@ -37,6 +40,7 @@ private:
         if (code == HC_ACTION && self) {
             const auto info = reinterpret_cast<const MSLLHOOKSTRUCT *>(data);
             if (!(info->flags & LLMHF_INJECTED)) {
+                if (self->exclusive && self->exclusive(message, info)) return 1;
                 MouseProtocol::Event event;
                 switch (message) {
                 case WM_MOUSEMOVE: {

@@ -3,6 +3,7 @@ CONFIG += c++11
 INCLUDEPATH += $$PWD
 HEADERS += $$PWD/protocol.h
 HEADERS += $$PWD/mouseprotocol.h
+HEADERS += $$PWD/kvmprotocol.h
 unix:!macx {
     packagesExist(x11 xtst) {
         CONFIG += link_pkgconfig

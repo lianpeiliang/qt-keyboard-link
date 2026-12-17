@@ -26,6 +26,19 @@ private:
     }
 #endif
 private slots:
+    void kvmProtocolValidation()
+    {
+        KvmProtocol::Event original;
+        original.kind = "move"; original.x = -20; original.y = 35;
+        auto object = QJsonDocument::fromJson(KvmProtocol::encode(original)).object();
+        KvmProtocol::Event decoded;
+        QVERIFY(KvmProtocol::decode(object, &decoded));
+        QCOMPARE(decoded.x, -20);
+        QCOMPARE(decoded.y, 35);
+        object["x"] = 40000;
+        QVERIFY(!KvmProtocol::decode(object, &decoded));
+    }
+
     void mouseProtocolValidation()
     {
         MouseProtocol::Event original;

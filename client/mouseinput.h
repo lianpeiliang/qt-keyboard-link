@@ -45,6 +45,36 @@ public:
     void release() {
         for (int i = 1; i <= 3; ++i) if (held[i]) { button(i, false); held[i] = false; }
     }
+    bool relative(int x, int y) {
+        if (!available()) return false;
+#ifdef Q_OS_WIN
+        INPUT input = {}; input.type = INPUT_MOUSE;
+        input.mi.dx = x; input.mi.dy = y; input.mi.dwFlags = MOUSEEVENTF_MOVE;
+        return SendInput(1, &input, sizeof(input)) == 1;
+#elif defined(HAVE_XTEST)
+        bool ok = XTestFakeRelativeMotionEvent(display, x, y, CurrentTime);
+        XFlush(display); return ok;
+#else
+        Q_UNUSED(x); Q_UNUSED(y); return false;
+#endif
+    }
+    bool setButton(int number, bool down) {
+        if (!available() || number < 1 || number > 3 || !button(number, down)) return false;
+        held[number] = down; return true;
+    }
+    bool wheel(int direction) {
+        return available() && button(direction > 0 ? 4 : 5, true) && button(direction > 0 ? 4 : 5, false);
+    }
+#ifdef HAVE_XTEST
+    bool keyByName(const char *name, bool down) {
+        if (!available()) return false;
+        KeySym sym = XStringToKeysym(name);
+        KeyCode code = sym == NoSymbol ? 0 : XKeysymToKeycode(display, sym);
+        if (!code) return false;
+        bool ok = XTestFakeKeyEvent(display, code, down, CurrentTime);
+        XFlush(display); return ok;
+    }
+#endif
 private:
     bool held[4] = {};
 #ifdef HAVE_XTEST
