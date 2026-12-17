@@ -4,6 +4,7 @@
 #include "protocol.h"
 #include "mousehook.h"
 #include "kvmprotocol.h"
+#include "uitheme.h"
 #include <functional>
 #include <QPointer>
 #ifdef Q_OS_WIN
@@ -88,32 +89,44 @@ public:
         // Listen directly on this computer, independently of global proxy settings.
         listener.setProxy(QNetworkProxy::NoProxy);
         setWindowTitle(QStringLiteral("电脑 A · 键盘服务端"));
-        resize(760, 500);
+        resize(820, 700);
+        setMinimumSize(640, 500);
         auto layout = new QVBoxLayout(this);
+        UiTheme::setup(this, layout);
+        UiTheme::hero(layout, QStringLiteral("KVM LINK  /  SERVER"),
+                      QStringLiteral("键鼠服务端"), QStringLiteral("管理本机监听、远程控制与屏幕边缘穿越。"));
+        auto connectionPanel = UiTheme::panel(layout, QStringLiteral("连接设置"));
         auto help = new QLabel(QStringLiteral("开始监听后，捕获本机全局按键 a～z、1～9（含小键盘）。\n字母统一为小写；长按会重复发送。客户端可开启模拟输入到前台软件。"));
         help->setWordWrap(true);
-        layout->addWidget(help);
+        help->setProperty("role", "hint");
         QStringList ips;
         for (const auto &address : QNetworkInterface::allAddresses())
             if (address.protocol() == QAbstractSocket::IPv4Protocol && !address.isLoopback()) ips << address.toString();
         auto addressLabel = new QLabel(QStringLiteral("本机 IPv4：%1").arg(ips.isEmpty() ? QStringLiteral("未检测到；本机测试用 127.0.0.1") : ips.join(", ")));
         addressLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        layout->addWidget(addressLabel);
+        addressLabel->setProperty("role", "hint");
+        connectionPanel->addWidget(addressLabel);
         auto row = new QHBoxLayout;
         port = new QSpinBox; port->setRange(1, 65535); port->setValue(45454);
         toggle = new QPushButton(QStringLiteral("开始监听"));
+        toggle->setProperty("role", "primary");
         row->addWidget(new QLabel(QStringLiteral("端口："))); row->addWidget(port); row->addWidget(toggle); row->addStretch();
-        layout->addLayout(row);
+        connectionPanel->addLayout(row);
+        status = new QLabel(QStringLiteral("未监听；键盘捕获未开启"));
+        UiTheme::status(status, false);
+        connectionPanel->addWidget(status);
+        auto controlPanel = UiTheme::panel(layout, QStringLiteral("KVM 与鼠标"));
+        controlPanel->addWidget(help);
         auto mouseRow = new QHBoxLayout;
         mouseEnabled = new QCheckBox(QStringLiteral("共享鼠标（F8 停止）"));
         mouseEnabled->setEnabled(false);
-        mouseRow->addWidget(mouseEnabled); mouseRow->addStretch(); layout->addLayout(mouseRow);
+        mouseRow->addWidget(mouseEnabled); mouseRow->addStretch(); controlPanel->addLayout(mouseRow);
         auto sensitivityRow = new QHBoxLayout;
         sensitivityRow->addWidget(new QLabel(QStringLiteral("KVM 鼠标灵敏度（%）：")));
         sensitivity = new QSpinBox;
         sensitivity->setRange(10, 200); sensitivity->setValue(100);
         sensitivityRow->addWidget(sensitivity); sensitivityRow->addStretch();
-        layout->addLayout(sensitivityRow);
+        controlPanel->addLayout(sensitivityRow);
         auto crossingRow = new QHBoxLayout;
         crossingEnabled = new QCheckBox(QStringLiteral("启用边缘穿越"));
         monitorChoice = new QComboBox;
@@ -122,7 +135,7 @@ public:
         directionChoice->addItem(QStringLiteral("从左边进入麒麟"), -1);
         crossingRow->addWidget(crossingEnabled); crossingRow->addWidget(monitorChoice);
         crossingRow->addWidget(directionChoice); crossingRow->addStretch();
-        layout->addLayout(crossingRow);
+        controlPanel->addLayout(crossingRow);
 #ifdef Q_OS_WIN
         refreshMonitors();
         edgeTimer.setInterval(25);
@@ -138,7 +151,8 @@ public:
         connect(monitorChoice, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] { resetEdge(); });
         connect(directionChoice, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] { resetEdge(); });
         kvmStatus = new QLabel(QStringLiteral("KVM：Windows · Alt+4 切换，Alt+3 或 F8 返回"));
-        layout->addWidget(kvmStatus);
+        UiTheme::status(kvmStatus, false);
+        controlPanel->addWidget(kvmStatus);
 #ifdef Q_OS_WIN
         hook.intercept = [this](WPARAM message, const KBDLLHOOKSTRUCT *event) {
             return handleKvmKey(message, event);
@@ -172,9 +186,10 @@ public:
                 }
             }, Qt::QueuedConnection);
         };
-        status = new QLabel(QStringLiteral("未监听；键盘捕获未开启")); layout->addWidget(status);
-        log = new QPlainTextEdit; log->setReadOnly(true); log->setMaximumBlockCount(2000); layout->addWidget(log);
-        auto clear = new QPushButton(QStringLiteral("清空显示")); layout->addWidget(clear);
+        auto logPanel = UiTheme::panel(layout, QStringLiteral("运行日志"));
+        layout->setStretch(layout->count() - 1, 1);
+        log = new QPlainTextEdit; log->setReadOnly(true); log->setMaximumBlockCount(2000); logPanel->addWidget(log, 1);
+        auto clear = new QPushButton(QStringLiteral("清空显示")); logPanel->addWidget(clear, 0, Qt::AlignRight);
         connect(clear, &QPushButton::clicked, log, &QPlainTextEdit::clear);
         connect(toggle, &QPushButton::clicked, this, [this] { if (listener.isListening()) stop(); else start(quint16(port->value())); });
         connect(&listener, &QTcpServer::newConnection, this, [this] {
@@ -404,6 +419,7 @@ private:
         if (!mouseEnabled->isChecked()) mouseHook.stop();
         mouseEnabled->setEnabled(listener.isListening());
         kvmStatus->setText(QStringLiteral("KVM：Windows · Alt+4 切换，Alt+3 或 F8 返回"));
+        UiTheme::status(kvmStatus, false);
     }
 #ifdef Q_OS_WIN
     void enterKvm()
@@ -422,6 +438,7 @@ private:
         kvmTarget = target;
         mouseEnabled->setEnabled(false);
         kvmStatus->setText(QStringLiteral("KVM：麒麟 · Alt+3 或 F8 返回 Windows"));
+        UiTheme::status(kvmStatus, true);
     }
     bool handleKvmKey(WPARAM message, const KBDLLHOOKSTRUCT *event)
     {
@@ -497,7 +514,11 @@ private:
     QLabel *kvmStatus;
     QSpinBox *sensitivity;
     void append(const QString &text) { log->appendPlainText(text); }
-    void updateStatus() { status->setText(listener.isListening() ? QStringLiteral("监听中 · 端口 %1 · 客户端 %2 · 全局键盘捕获已开启").arg(listener.serverPort()).arg(clients.size()) : QStringLiteral("未监听；键盘捕获未开启")); }
+    void updateStatus()
+    {
+        status->setText(listener.isListening() ? QStringLiteral("监听中 · 端口 %1 · 客户端 %2 · 全局键盘捕获已开启").arg(listener.serverPort()).arg(clients.size()) : QStringLiteral("未监听；键盘捕获未开启"));
+        UiTheme::status(status, listener.isListening());
+    }
     QTcpServer listener;
     KeyboardHook hook;
     MouseHook mouseHook;

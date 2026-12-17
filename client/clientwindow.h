@@ -6,6 +6,7 @@
 #include "keyboardinput.h"
 #include "mouseinput.h"
 #include "kvmkeyboard.h"
+#include "uitheme.h"
 
 class ClientWindow : public QWidget {
     Q_OBJECT
@@ -15,9 +16,13 @@ public:
     {
         // This is a direct LAN connection; do not inherit application/system proxies.
         socket.setProxy(QNetworkProxy::NoProxy);
-        setWindowTitle(QStringLiteral("电脑 B · 按键接收客户端")); resize(760, 500);
+        setWindowTitle(QStringLiteral("电脑 B · 键鼠客户端")); resize(820, 700);
+        setMinimumSize(640, 500);
         auto layout = new QVBoxLayout(this);
-        layout->addWidget(new QLabel(QStringLiteral("填写电脑 A 的 IPv4 和端口，连接后逐条显示 A 端按键。")));
+        UiTheme::setup(this, layout);
+        UiTheme::hero(layout, QStringLiteral("KVM LINK  /  CLIENT"),
+                      QStringLiteral("键鼠客户端"), QStringLiteral("连接服务端，选择接收键鼠控制或查看运行日志。"));
+        auto connectionPanel = UiTheme::panel(layout, QStringLiteral("连接服务端"));
         auto row = new QHBoxLayout;
         host = new QComboBox;
         host->setEditable(true);
@@ -30,23 +35,25 @@ public:
                           QStringLiteral("127.0.0.1")).toString() : QStringLiteral("127.0.0.1"));
         port = new QSpinBox; port->setRange(1, 65535); port->setValue(45454);
         toggle = new QPushButton(QStringLiteral("连接"));
+        toggle->setProperty("role", "primary");
         row->addWidget(new QLabel(QStringLiteral("服务端 IP："))); row->addWidget(host);
-        row->addWidget(new QLabel(QStringLiteral("端口："))); row->addWidget(port); row->addWidget(toggle); layout->addLayout(row);
-        status = new QLabel(QStringLiteral("未连接")); layout->addWidget(status);
+        row->addWidget(new QLabel(QStringLiteral("端口："))); row->addWidget(port); row->addWidget(toggle); connectionPanel->addLayout(row);
+        status = new QLabel(QStringLiteral("未连接")); UiTheme::status(status, false); connectionPanel->addWidget(status);
+        auto controlPanel = UiTheme::panel(layout, QStringLiteral("输入控制"));
         simulate = new QCheckBox(QStringLiteral("模拟键盘输入到当前前台窗口"));
         simulate->setObjectName("simulateKeyboard");
         simulate->setEnabled(false);
-        layout->addWidget(simulate);
+        controlPanel->addWidget(simulate);
         auto inputHelp = new QLabel(QStringLiteral("连接后勾选上方开关，再切换到记事本等目标软件并放好光标。\n关闭开关时只打印按键；断开连接后开关自动关闭。"));
-        inputHelp->setWordWrap(true); layout->addWidget(inputHelp);
-        inputStatus = new QLabel(QStringLiteral("模拟输入：关闭（仅打印）")); layout->addWidget(inputStatus);
+        inputHelp->setWordWrap(true); inputHelp->setProperty("role", "hint"); controlPanel->addWidget(inputHelp);
+        inputStatus = new QLabel(QStringLiteral("模拟输入：关闭（仅打印）")); inputStatus->setProperty("role", "hint"); controlPanel->addWidget(inputStatus);
         auto mouseRow = new QHBoxLayout;
         mouseEnabled = new QCheckBox(QStringLiteral("允许远程鼠标"));
         mouseEnabled->setEnabled(false);
-        mouseRow->addWidget(mouseEnabled); mouseRow->addStretch(); layout->addLayout(mouseRow);
+        mouseRow->addWidget(mouseEnabled); mouseRow->addStretch(); controlPanel->addLayout(mouseRow);
         kvmEnabled = new QCheckBox(QStringLiteral("允许 KVM 键鼠控制（Alt+4 切入）"));
         kvmEnabled->setEnabled(false);
-        layout->addWidget(kvmEnabled);
+        controlPanel->addWidget(kvmEnabled);
         connect(&crossingTimer, &QTimer::timeout, this, [this] { checkCrossing(); });
         crossingTimer.setInterval(40);
         connect(kvmEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
@@ -73,8 +80,10 @@ public:
         connect(simulate, &QCheckBox::toggled, this, [this](bool enabled) {
             inputStatus->setText(enabled ? QStringLiteral("模拟输入：已开启，请切换到目标软件") : QStringLiteral("模拟输入：关闭（仅打印）"));
         });
-        log = new QPlainTextEdit; log->setReadOnly(true); log->setMaximumBlockCount(2000); layout->addWidget(log);
-        auto clear = new QPushButton(QStringLiteral("清空显示")); layout->addWidget(clear);
+        auto logPanel = UiTheme::panel(layout, QStringLiteral("运行日志"));
+        layout->setStretch(layout->count() - 1, 1);
+        log = new QPlainTextEdit; log->setReadOnly(true); log->setMaximumBlockCount(2000); logPanel->addWidget(log, 1);
+        auto clear = new QPushButton(QStringLiteral("清空显示")); logPanel->addWidget(clear, 0, Qt::AlignRight);
         connect(clear, &QPushButton::clicked, log, &QPlainTextEdit::clear);
         connect(toggle, &QPushButton::clicked, this, [this] {
             if (socket.state() != QAbstractSocket::UnconnectedState) { socket.abort(); resetUi(); }
@@ -89,6 +98,7 @@ public:
             mouseEnabled->setEnabled(true);
             kvmEnabled->setEnabled(true);
             status->setText(QStringLiteral("已连接 %1:%2").arg(socket.peerAddress().toString()).arg(socket.peerPort()));
+            UiTheme::status(status, true);
             log->appendPlainText(QStringLiteral("连接成功，等待按键……"));
         });
         connect(&socket, &QTcpSocket::disconnected, this, [this] { resetUi(); log->appendPlainText(QStringLiteral("连接已断开，可点击连接重试。")); });
@@ -132,6 +142,7 @@ private:
         stopCrossing();
         timeout.stop(); buffer.clear(); host->setEnabled(true); port->setEnabled(true);
         toggle->setText(QStringLiteral("连接")); status->setText(QStringLiteral("未连接"));
+        UiTheme::status(status, false);
     }
     void readFrames()
     {

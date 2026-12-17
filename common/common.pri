@@ -4,6 +4,7 @@ INCLUDEPATH += $$PWD
 HEADERS += $$PWD/protocol.h
 HEADERS += $$PWD/mouseprotocol.h
 HEADERS += $$PWD/kvmprotocol.h
+HEADERS += $$PWD/uitheme.h
 unix:!macx {
     packagesExist(x11 xtst) {
         CONFIG += link_pkgconfig
