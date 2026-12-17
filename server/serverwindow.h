@@ -108,6 +108,12 @@ public:
         mouseEnabled = new QCheckBox(QStringLiteral("共享鼠标（F8 停止）"));
         mouseEnabled->setEnabled(false);
         mouseRow->addWidget(mouseEnabled); mouseRow->addStretch(); layout->addLayout(mouseRow);
+        auto sensitivityRow = new QHBoxLayout;
+        sensitivityRow->addWidget(new QLabel(QStringLiteral("KVM 鼠标灵敏度（%）：")));
+        sensitivity = new QSpinBox;
+        sensitivity->setRange(10, 200); sensitivity->setValue(50);
+        sensitivityRow->addWidget(sensitivity); sensitivityRow->addStretch();
+        layout->addLayout(sensitivityRow);
         kvmStatus = new QLabel(QStringLiteral("KVM：Windows · Alt+4 切换，Alt+3 或 F8 返回"));
         layout->addWidget(kvmStatus);
 #ifdef Q_OS_WIN
@@ -217,6 +223,42 @@ public slots:
         append(QStringLiteral("%1  发送：%2  客户端：%3").arg(QTime::currentTime().toString("HH:mm:ss.zzz"), key).arg(clients.size()));
     }
 private:
+#ifdef Q_OS_WIN
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+    bool nativeEvent(const QByteArray &type, void *message, qintptr *result) override
+#else
+    bool nativeEvent(const QByteArray &type, void *message, long *result) override
+#endif
+    {
+        auto msg = static_cast<MSG *>(message);
+        if (msg->message == WM_INPUT && kvmTarget) {
+            RAWINPUT input = {};
+            UINT size = sizeof(input);
+            if (GetRawInputData(reinterpret_cast<HRAWINPUT>(msg->lParam), RID_INPUT,
+                                &input, &size, sizeof(RAWINPUTHEADER)) != UINT(-1) &&
+                input.header.dwType == RIM_TYPEMOUSE &&
+                !(input.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
+                // Preserve fractional movement at low sensitivity.
+                remainderX += double(input.data.mouse.lLastX) * sensitivity->value() / 100.0;
+                remainderY += double(input.data.mouse.lLastY) * sensitivity->value() / 100.0;
+                KvmProtocol::Event out; out.kind = "move";
+                out.x = qBound(-32767, int(remainderX), 32767);
+                out.y = qBound(-32767, int(remainderY), 32767);
+                remainderX -= int(remainderX); remainderY -= int(remainderY);
+                if (out.x || out.y) sendKvm(out);
+            }
+        }
+        return QWidget::nativeEvent(type, message, result);
+    }
+    bool registerRawMouse(bool enable)
+    {
+        RAWINPUTDEVICE device = {};
+        device.usUsagePage = 0x01; device.usUsage = 0x02;
+        device.dwFlags = enable ? RIDEV_INPUTSINK : RIDEV_REMOVE;
+        device.hwndTarget = enable ? reinterpret_cast<HWND>(winId()) : nullptr;
+        return RegisterRawInputDevices(&device, 1, sizeof(device)) != FALSE;
+    }
+#endif
     void sendKvm(const KvmProtocol::Event &event)
     {
         QPointer<QTcpSocket> target = kvmTarget;
@@ -236,6 +278,7 @@ private:
         if (target && target->state() == QAbstractSocket::ConnectedState)
             target->write(KvmProtocol::encode(stop));
 #ifdef Q_OS_WIN
+        registerRawMouse(false);
         SetCursorPos(originalCursor.x, originalCursor.y);
 #endif
         if (!mouseEnabled->isChecked()) mouseHook.stop();
@@ -249,12 +292,13 @@ private:
         auto target = *clients.begin();
         if (!target->property("kvmReady").toBool() || !mouseHook.start()) return;
         GetCursorPos(&originalCursor);
-        // Use a central anchor so movement remains possible near screen edges.
-        anchor.x = GetSystemMetrics(SM_CXSCREEN) / 2;
-        anchor.y = GetSystemMetrics(SM_CYSCREEN) / 2;
-        SetCursorPos(anchor.x, anchor.y);
         if (mouseEnabled->isChecked()) mouseEnabled->setChecked(false);
-        if (!mouseHook.start()) return;
+        if (!mouseHook.start() || !registerRawMouse(true)) {
+            mouseHook.stop();
+            kvmStatus->setText(QStringLiteral("KVM：鼠标钩子或 Raw Input 注册失败"));
+            return;
+        }
+        remainderX = remainderY = 0;
         kvmTarget = target;
         mouseEnabled->setEnabled(false);
         kvmStatus->setText(QStringLiteral("KVM：麒麟 · Alt+3 或 F8 返回 Windows"));
@@ -270,11 +314,9 @@ private:
         if (!listener.isListening()) return false;
         if (down && (event->flags & LLKHF_ALTDOWN) && (vk == '3' || vk == '4')) {
             if (vk == '4' && !kvmTarget) {
+                kvmStatus->setText(QStringLiteral("KVM：需要恰好一个已允许 KVM 的客户端"));
                 enterKvm();
-                if (!kvmTarget) {
-                    kvmStatus->setText(QStringLiteral("KVM：需要恰好一个已允许 KVM 的客户端"));
-                    return false;
-                }
+                if (!kvmTarget) return false;
                 entryAltUp = true;
             } else if (vk == '3' && kvmTarget) leaveKvm();
             else return false;
@@ -298,8 +340,7 @@ private:
         KvmProtocol::Event out;
         switch (message) {
         case WM_MOUSEMOVE:
-            out.kind = "move"; out.x = event->pt.x - anchor.x; out.y = event->pt.y - anchor.y;
-            if (out.x || out.y) sendKvm(out);
+            // Movement is forwarded only from WM_INPUT, never from screen coordinates.
             return true;
         case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN:
         case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP:
@@ -313,13 +354,14 @@ private:
         default: return true;
         }
     }
-    POINT anchor = {};
     POINT originalCursor = {};
+    double remainderX = 0, remainderY = 0;
     QSet<DWORD> switchKeys;
     bool entryAltUp = false;
 #endif
     QPointer<QTcpSocket> kvmTarget;
     QLabel *kvmStatus;
+    QSpinBox *sensitivity;
     void append(const QString &text) { log->appendPlainText(text); }
     void updateStatus() { status->setText(listener.isListening() ? QStringLiteral("监听中 · 端口 %1 · 客户端 %2 · 全局键盘捕获已开启").arg(listener.serverPort()).arg(clients.size()) : QStringLiteral("未监听；键盘捕获未开启")); }
     QTcpServer listener;
