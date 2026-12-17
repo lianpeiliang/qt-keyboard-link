@@ -17,6 +17,7 @@ class KeyboardHook : public QObject {
 public:
 #ifdef Q_OS_WIN
     std::function<bool(WPARAM, const KBDLLHOOKSTRUCT *)> intercept;
+    std::function<void(WPARAM, const KBDLLHOOKSTRUCT *)> passed;
 #endif
     explicit KeyboardHook(QObject *parent = nullptr) : QObject(parent) {}
     ~KeyboardHook() override { stop(); }
@@ -53,6 +54,8 @@ private:
             const auto event = reinterpret_cast<const KBDLLHOOKSTRUCT *>(data);
             if (!(event->flags & LLKHF_INJECTED) && instance->intercept &&
                 instance->intercept(message, event)) return 1;
+            if (!(event->flags & LLKHF_INJECTED) && instance->passed)
+                instance->passed(message, event);
         }
         if (code == HC_ACTION && (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) && instance) {
             const auto event = reinterpret_cast<const KBDLLHOOKSTRUCT *>(data);
@@ -155,9 +158,17 @@ public:
         kvmStatus = new QLabel(QStringLiteral("KVM：Windows · Alt+4 切换，Alt+3 或 F8 返回"));
         UiTheme::status(kvmStatus, false);
         controlPanel->addWidget(kvmStatus);
+        auto resetKeys = new QPushButton(QStringLiteral("紧急释放本机修饰键"));
+        controlPanel->addWidget(resetKeys, 0, Qt::AlignRight);
+        connect(resetKeys, &QPushButton::clicked, this, [this] { resetKeyboardState(); });
 #ifdef Q_OS_WIN
         hook.intercept = [this](WPARAM message, const KBDLLHOOKSTRUCT *event) {
             return handleKvmKey(message, event);
+        };
+        hook.passed = [this](WPARAM message, const KBDLLHOOKSTRUCT *event) {
+            const int id = keyId(event);
+            if (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) localDown.insert(id);
+            else if (message == WM_KEYUP || message == WM_SYSKEYUP) localDown.remove(id);
         };
         mouseHook.exclusive = [this](WPARAM message, const MSLLHOOKSTRUCT *event) {
             return handleKvmMouse(message, event);
@@ -232,7 +243,9 @@ public:
             }
         });
         connect(&hook, &KeyboardHook::keyPressed, this, &ServerWindow::sendKey);
-        connect(&hook, &KeyboardHook::emergencyStop, this, [this] { mouseEnabled->setChecked(false); });
+        connect(&hook, &KeyboardHook::emergencyStop, this, [this] {
+            mouseEnabled->setChecked(false); resetKeyboardState();
+        });
         loadPreferences();
         connect(crossingEnabled, &QCheckBox::toggled, this, [this] { savePreferences(); });
         connect(monitorChoice, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] { savePreferences(); });
@@ -259,6 +272,9 @@ public:
         leaveKvm();
         mouseEnabled->setChecked(false); mouseEnabled->setEnabled(false); mouseHook.stop();
         hook.stop(); listener.close();
+#ifdef Q_OS_WIN
+        localDown.clear(); remoteDown.clear(); suppressUntilUp.clear(); switchKeys.clear();
+#endif
         const auto current = clients;
         clients.clear();
         for (auto socket : current) { socket->abort(); socket->deleteLater(); }
@@ -277,6 +293,23 @@ public slots:
         append(QStringLiteral("%1  发送：%2  客户端：%3").arg(QTime::currentTime().toString("HH:mm:ss.zzz"), key).arg(clients.size()));
     }
 private:
+    void resetKeyboardState()
+    {
+        leaveKvm();
+#ifdef Q_OS_WIN
+        const WORD keys[] = { VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL,
+                              VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN };
+        for (WORD key : keys) {
+            INPUT input = {}; input.type = INPUT_KEYBOARD; input.ki.wVk = key;
+            input.ki.dwFlags = KEYEVENTF_KEYUP;
+            if (key == VK_RCONTROL || key == VK_RMENU || key == VK_LWIN || key == VK_RWIN)
+                input.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+            SendInput(1, &input, sizeof(input));
+        }
+        localDown.clear(); remoteDown.clear(); suppressUntilUp.clear(); switchKeys.clear();
+#endif
+        resetEdge();
+    }
     void loadPreferences()
     {
         if (!persistPreferences) return;
@@ -446,6 +479,8 @@ private:
         if (!kvmTarget) return;
         auto target = kvmTarget;
         kvmTarget.clear();
+        suppressUntilUp.unite(remoteDown);
+        remoteDown.clear();
         crossingActive = false;
         resetEdge();
         KvmProtocol::Event stop; stop.kind = "stop";
@@ -461,9 +496,30 @@ private:
         UiTheme::status(kvmStatus, false);
     }
 #ifdef Q_OS_WIN
-    void enterKvm()
+    static int keyId(const KBDLLHOOKSTRUCT *event)
+    {
+        return int(event->vkCode) * 2 + int((event->flags & LLKHF_EXTENDED) != 0);
+    }
+    static bool isAltId(int id)
+    {
+        const int vk = id / 2;
+        return vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU;
+    }
+    void enterKvm(bool shortcut = false)
     {
         if (kvmTarget || clients.size() != 1) return;
+        // Keys already delivered to Windows must also have their releases delivered there.
+        for (int id : localDown) if (!shortcut || !isAltId(id)) {
+            kvmStatus->setText(QStringLiteral("KVM：请先松开其他按键再切换"));
+            return;
+        }
+        SHORT modifiers = GetAsyncKeyState(VK_CONTROL) | GetAsyncKeyState(VK_SHIFT) |
+                          GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN);
+        if (!shortcut) modifiers |= GetAsyncKeyState(VK_MENU);
+        if (modifiers & 0x8000) {
+            kvmStatus->setText(QStringLiteral("KVM：请先松开修饰键再切换"));
+            return;
+        }
         auto target = *clients.begin();
         if (!target->property("kvmReady").toBool() || !mouseHook.start()) return;
         GetCursorPos(&originalCursor);
@@ -485,25 +541,34 @@ private:
         bool up = message == WM_KEYUP || message == WM_SYSKEYUP;
         if (!down && !up) return false;
         DWORD vk = event->vkCode;
+        const int id = keyId(event);
+        if (suppressUntilUp.contains(id)) {
+            if (up) suppressUntilUp.remove(id);
+            return true;
+        }
         if (up && switchKeys.remove(vk)) return true;
         if (down && switchKeys.contains(vk)) return true;
         if (!listener.isListening()) return false;
         if (down && (event->flags & LLKHF_ALTDOWN) && (vk == '3' || vk == '4')) {
             if (vk == '4' && !kvmTarget) {
                 kvmStatus->setText(QStringLiteral("KVM：需要恰好一个已允许 KVM 的客户端"));
-                enterKvm();
+                enterKvm(true);
                 if (!kvmTarget) return false;
-                entryAltUp = true;
             } else if (vk == '3' && kvmTarget) leaveKvm();
             else return false;
             switchKeys.insert(vk);
             return true;
         }
         if (!kvmTarget) return false;
-        if (vk == VK_F8) { switchKeys.insert(vk); leaveKvm(); return true; }
-        if (up && entryAltUp && (vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU)) {
-            entryAltUp = false; return false;
+        if (vk == VK_F8) {
+            switchKeys.insert(vk); leaveKvm();
+            QMetaObject::invokeMethod(this, [this] { resetKeyboardState(); }, Qt::QueuedConnection);
+            return true;
         }
+        // A key pressed locally before switching must be released locally.
+        if (localDown.contains(id)) return false;
+        if (down) remoteDown.insert(id);
+        else remoteDown.remove(id);
         KvmProtocol::Event out; out.kind = "key"; out.value = int(vk);
         out.down = down; out.extended = (event->flags & LLKHF_EXTENDED) != 0;
         if (vk == VK_SHIFT) out.value = MapVirtualKeyW(event->scanCode, MAPVK_VSC_TO_VK_EX);
@@ -533,7 +598,7 @@ private:
     POINT originalCursor = {};
     double remainderX = 0, remainderY = 0;
     QSet<DWORD> switchKeys;
-    bool entryAltUp = false;
+    QSet<int> localDown, remoteDown, suppressUntilUp;
 #endif
     QPointer<QTcpSocket> kvmTarget;
     void resetEdge() { edgeArmed = false; edgeTicks = 0; haveLastPoint = false; }

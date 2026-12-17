@@ -21,6 +21,11 @@ public:
         for (int id : keys) inject(id / 2, bool(id % 2), false);
         held.clear();
     }
+    void resetModifiers() {
+        release();
+        const int keys[] = { 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0x5b, 0x5c };
+        for (int key : keys) inject(key, key == 0xa3 || key == 0xa5 || key == 0x5b || key == 0x5c, false);
+    }
 private:
     MouseInput &mouse;
     QHash<int, bool> held;

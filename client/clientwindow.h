@@ -54,6 +54,13 @@ public:
         kvmEnabled = new QCheckBox(QStringLiteral("允许 KVM 键鼠控制（Alt+4 切入）"));
         kvmEnabled->setEnabled(false);
         controlPanel->addWidget(kvmEnabled);
+        auto resetKeys = new QPushButton(QStringLiteral("紧急释放本机修饰键"));
+        controlPanel->addWidget(resetKeys, 0, Qt::AlignRight);
+        connect(resetKeys, &QPushButton::clicked, this, [this] {
+            kvmEnabled->setChecked(false);
+            kvmKeyboard.resetModifiers();
+            log->appendPlainText(QStringLiteral("已发送本机修饰键释放事件。"));
+        });
         connect(&crossingTimer, &QTimer::timeout, this, [this] { checkCrossing(); });
         crossingTimer.setInterval(40);
         connect(kvmEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
