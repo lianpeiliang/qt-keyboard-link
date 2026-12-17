@@ -1,7 +1,9 @@
 #include "../server/serverwindow.h"
 #include "../client/clientwindow.h"
 #include <QtTest>
+#ifdef Q_OS_WIN
 KeyboardHook *KeyboardHook::instance = nullptr;
+#endif
 
 class KeyboardTests : public QObject {
     Q_OBJECT
