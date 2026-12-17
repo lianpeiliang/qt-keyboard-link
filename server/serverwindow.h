@@ -479,8 +479,10 @@ private:
         if (!kvmTarget) return;
         auto target = kvmTarget;
         kvmTarget.clear();
+#ifdef Q_OS_WIN
         suppressUntilUp.unite(remoteDown);
         remoteDown.clear();
+#endif
         crossingActive = false;
         resetEdge();
         KvmProtocol::Event stop; stop.kind = "stop";
