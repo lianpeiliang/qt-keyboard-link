@@ -7,6 +7,9 @@
 #elif defined(HAVE_XTEST)
 #include <X11/Xlib.h>
 #include <X11/extensions/XTest.h>
+// Xlib macros collide with QEvent::KeyPress and QEvent::KeyRelease.
+#undef KeyPress
+#undef KeyRelease
 #endif
 
 class MouseInput {
