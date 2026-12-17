@@ -49,7 +49,7 @@ private slots:
     {
         QTcpServer fake;
         QVERIFY(fake.listen(QHostAddress::LocalHost, 0));
-        ClientWindow client;
+        ClientWindow client(nullptr, false);
         auto simulate = client.findChild<QCheckBox *>("simulateKeyboard");
         QVERIFY(simulate);
         QVERIFY(!simulate->isChecked());
@@ -113,7 +113,7 @@ private slots:
         if (modifiersPressed()) QSKIP("Release local modifiers before running native input tests.");
         ServerWindow server;
         QVERIFY(server.start(0));
-        ClientWindow client;
+        ClientWindow client(nullptr, false);
         QSignalSpy received(&client, &ClientWindow::keyReceived);
         client.connectTo("127.0.0.1", server.listeningPort());
         QTRY_VERIFY(client.isConnected());
@@ -167,7 +167,7 @@ private slots:
         QCOMPARE(editor.text(), expected);
 
         // Focusing the client's own connection field must never edit its IP.
-        auto host = client.findChild<QLineEdit *>();
+        auto host = client.findChild<QComboBox *>("serverAddress")->lineEdit();
         QVERIFY(host);
         const auto originalHost = host->text();
         if (!activateOwnedWindow(client, host)) QSKIP("Could not focus the test client window.");
@@ -254,7 +254,7 @@ private slots:
 
         ServerWindow server;
         QVERIFY(server.start(0));
-        ClientWindow client;
+        ClientWindow client(nullptr, false);
         QSignalSpy received(&client, &ClientWindow::keyReceived);
         client.connectTo("127.0.0.1", server.listeningPort());
         QTRY_COMPARE(server.clientCount(), 1);
@@ -277,7 +277,7 @@ private slots:
     {
         ServerWindow server;
         QVERIFY(server.start(0)); // Also verifies Windows hook installation.
-        ClientWindow first, second;
+        ClientWindow first(nullptr, false), second(nullptr, false);
         QSignalSpy one(&first, &ClientWindow::keyReceived), two(&second, &ClientWindow::keyReceived);
         first.connectTo("127.0.0.1", server.listeningPort());
         second.connectTo("127.0.0.1", server.listeningPort());
@@ -303,7 +303,7 @@ private slots:
     {
         QTcpServer fake;
         QVERIFY(fake.listen(QHostAddress::LocalHost, 0));
-        ClientWindow client;
+        ClientWindow client(nullptr, false);
         QSignalSpy received(&client, &ClientWindow::keyReceived);
         client.connectTo("127.0.0.1", fake.serverPort());
         QTRY_VERIFY(fake.hasPendingConnections());
@@ -324,7 +324,7 @@ private slots:
         QTcpServer reserved;
         QVERIFY(reserved.listen(QHostAddress::LocalHost, 0));
         const auto port = reserved.serverPort(); reserved.close();
-        ClientWindow client;
+        ClientWindow client(nullptr, false);
         client.connectTo("127.0.0.1", port);
         QTRY_VERIFY(client.findChild<QPushButton *>()->text() == QStringLiteral("连接"));
         QVERIFY(!client.isConnected());

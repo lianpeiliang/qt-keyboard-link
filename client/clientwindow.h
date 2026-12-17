@@ -1,6 +1,7 @@
 #pragma once
 #include <QtWidgets>
 #include <QtNetwork>
+#include <QSettings>
 #include "protocol.h"
 #include "keyboardinput.h"
 #include "mouseinput.h"
@@ -8,7 +9,8 @@
 class ClientWindow : public QWidget {
     Q_OBJECT
 public:
-    explicit ClientWindow(QWidget *parent = nullptr) : QWidget(parent), socket(this), timeout(this)
+    explicit ClientWindow(QWidget *parent = nullptr, bool persistAddresses = true)
+        : QWidget(parent), socket(this), timeout(this), persistAddresses(persistAddresses)
     {
         // This is a direct LAN connection; do not inherit application/system proxies.
         socket.setProxy(QNetworkProxy::NoProxy);
@@ -16,7 +18,15 @@ public:
         auto layout = new QVBoxLayout(this);
         layout->addWidget(new QLabel(QStringLiteral("填写电脑 A 的 IPv4 和端口，连接后逐条显示 A 端按键。")));
         auto row = new QHBoxLayout;
-        host = new QLineEdit("127.0.0.1");
+        host = new QComboBox;
+        host->setEditable(true);
+        host->setInsertPolicy(QComboBox::NoInsert);
+        host->setObjectName("serverAddress");
+        QSettings settings(QStringLiteral("QtKeyboardLink"), QStringLiteral("Client"));
+        const auto history = persistAddresses ? settings.value(QStringLiteral("connection/ipHistory")).toStringList() : QStringList();
+        host->addItems(history);
+        host->setEditText(persistAddresses ? settings.value(QStringLiteral("connection/lastIp"),
+                          QStringLiteral("127.0.0.1")).toString() : QStringLiteral("127.0.0.1"));
         port = new QSpinBox; port->setRange(1, 65535); port->setValue(45454);
         toggle = new QPushButton(QStringLiteral("连接"));
         row->addWidget(new QLabel(QStringLiteral("服务端 IP："))); row->addWidget(host);
@@ -54,12 +64,13 @@ public:
         connect(clear, &QPushButton::clicked, log, &QPlainTextEdit::clear);
         connect(toggle, &QPushButton::clicked, this, [this] {
             if (socket.state() != QAbstractSocket::UnconnectedState) { socket.abort(); resetUi(); }
-            else connectTo(host->text().trimmed(), quint16(port->value()));
+            else connectTo(host->currentText().trimmed(), quint16(port->value()));
         });
         timeout.setSingleShot(true); timeout.setInterval(5000);
         connect(&timeout, &QTimer::timeout, this, [this] { socket.abort(); resetUi(); log->appendPlainText(QStringLiteral("连接超时，请检查 IP、端口和网络。")); });
         connect(&socket, &QTcpSocket::connected, this, [this] {
             timeout.stop(); socket.setSocketOption(QAbstractSocket::LowDelayOption, 1);
+            rememberAddress(requestedAddress);
             simulate->setEnabled(true);
             mouseEnabled->setEnabled(true);
             status->setText(QStringLiteral("已连接 %1:%2").arg(socket.peerAddress().toString()).arg(socket.peerPort()));
@@ -75,6 +86,7 @@ public:
     void connectTo(const QString &address, quint16 requestedPort)
     {
         if (address.isEmpty() || socket.state() != QAbstractSocket::UnconnectedState) return;
+        requestedAddress = address.trimmed();
         buffer.clear(); host->setEnabled(false); port->setEnabled(false); toggle->setText(QStringLiteral("断开"));
         status->setText(QStringLiteral("连接中……")); timeout.start(); socket.connectToHost(address, requestedPort);
     }
@@ -82,6 +94,20 @@ public:
 signals:
     void keyReceived(const QString &key);
 private:
+    void rememberAddress(const QString &address)
+    {
+        if (!persistAddresses || address.isEmpty()) return;
+        QSettings settings(QStringLiteral("QtKeyboardLink"), QStringLiteral("Client"));
+        auto history = settings.value(QStringLiteral("connection/ipHistory")).toStringList();
+        history.removeAll(address);
+        history.prepend(address);
+        while (history.size() > 20) history.removeLast();
+        settings.setValue(QStringLiteral("connection/ipHistory"), history);
+        settings.setValue(QStringLiteral("connection/lastIp"), address);
+        host->clear();
+        host->addItems(history);
+        host->setEditText(address);
+    }
     void resetUi()
     {
         simulate->setChecked(false); simulate->setEnabled(false);
@@ -156,7 +182,9 @@ private:
     QTcpSocket socket;
     QTimer timeout;
     QByteArray buffer;
-    QLineEdit *host;
+    QComboBox *host;
+    QString requestedAddress;
+    bool persistAddresses;
     QSpinBox *port;
     QPushButton *toggle;
     QLabel *status;
