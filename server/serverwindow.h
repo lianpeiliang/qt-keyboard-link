@@ -197,6 +197,7 @@ public:
                         if (object.value("type").toString() == "kvm_ready") {
                             bool ready = object.value("ready").toBool();
                             socket->setProperty("kvmReady", ready);
+                            socket->setProperty("crossingVersion", object.value("crossingVersion").toInt());
                             if (!ready && kvmTarget == socket) leaveKvm();
                         }
                         if (object.value("type").toString() == "kvm_return" &&
@@ -354,6 +355,11 @@ private:
         if ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) |
              GetAsyncKeyState(VK_MBUTTON)) & 0x8000) { resetEdge(); return; }
         resetEdge();
+        if (clients.size() == 1 && (*clients.begin())->property("kvmReady").toBool() &&
+            (*clients.begin())->property("crossingVersion").toInt() < 1) {
+            kvmStatus->setText(QStringLiteral("KVM：客户端版本不支持穿越，请两端更新并重新编译"));
+            return;
+        }
         enterKvm();
         if (!kvmTarget) return;
         crossingActive = true; crossingRect = r; crossingDirection = direction;

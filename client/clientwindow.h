@@ -59,6 +59,7 @@ public:
             if (socket.state() == QAbstractSocket::ConnectedState) {
                 QJsonObject ready;
                 ready["type"] = "kvm_ready"; ready["ready"] = enabled;
+                ready["crossingVersion"] = 1;
                 socket.write(QJsonDocument(ready).toJson(QJsonDocument::Compact) + '\n');
             }
         });
@@ -142,7 +143,12 @@ private:
                     const auto object = QJsonDocument::fromJson(buffer.left(end)).object();
                     if (object.value("type").toString() == "kvm") {
                         KvmProtocol::Event event;
-                        if (!KvmProtocol::decode(object, &event)) { protocolError(); return; }
+                        if (!KvmProtocol::decode(object, &event)) {
+                            qWarning() << "Invalid KVM message kind:" << object.value("kind").toString();
+                            protocolError(QStringLiteral("KVM 消息格式无效，类型：%1。请确认两端版本一致。")
+                                          .arg(object.value("kind").toString()));
+                            return;
+                        }
                         buffer.remove(0, end + 1);
                         if (kvmEnabled->isChecked()) {
                             bool ok = true;
@@ -239,7 +245,12 @@ private:
         socket.write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n');
         stopCrossing();
     }
-    void protocolError() { socket.abort(); resetUi(); log->appendPlainText(QStringLiteral("收到无效或过长的数据，已断开连接。")); }
+    void protocolError(const QString &reason = QString())
+    {
+        socket.abort(); resetUi();
+        log->appendPlainText(reason.isEmpty() ? QStringLiteral("收到无效或过长的数据，已断开连接。")
+                                              : reason + QStringLiteral(" 已断开连接。"));
+    }
     QTcpSocket socket;
     QTimer timeout;
     QByteArray buffer;
