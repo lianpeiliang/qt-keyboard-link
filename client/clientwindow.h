@@ -40,20 +40,14 @@ public:
         inputHelp->setWordWrap(true); layout->addWidget(inputHelp);
         inputStatus = new QLabel(QStringLiteral("模拟输入：关闭（仅打印）")); layout->addWidget(inputStatus);
         auto mouseRow = new QHBoxLayout;
-        mouseToken = new QLineEdit;
-        mouseToken->setEchoMode(QLineEdit::Password);
-        mouseToken->setPlaceholderText(QStringLiteral("输入服务端鼠标密钥"));
         mouseEnabled = new QCheckBox(QStringLiteral("允许远程鼠标"));
         mouseEnabled->setEnabled(false);
-        mouseRow->addWidget(mouseToken); mouseRow->addWidget(mouseEnabled); layout->addLayout(mouseRow);
+        mouseRow->addWidget(mouseEnabled); mouseRow->addStretch(); layout->addLayout(mouseRow);
         connect(mouseEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
-            if (enabled && (mouseToken->text().size() < 12 || !mouseInput.available())) {
-                log->appendPlainText(QStringLiteral("需要至少12字符密钥及受支持的鼠标输入环境。"));
+            if (enabled && !mouseInput.available()) {
+                log->appendPlainText(QStringLiteral("当前环境不支持鼠标模拟输入。"));
                 mouseEnabled->setChecked(false); return;
             }
-            mouseToken->setEnabled(!enabled);
-            if (socket.state() == QAbstractSocket::ConnectedState)
-                socket.write(MouseProtocol::authorization(enabled ? mouseToken->text() : QString()));
             if (!enabled) mouseInput.release();
         });
         connect(simulate, &QCheckBox::toggled, this, [this](bool enabled) {
@@ -189,7 +183,6 @@ private:
     QPushButton *toggle;
     QLabel *status;
     QCheckBox *simulate;
-    QLineEdit *mouseToken;
     QCheckBox *mouseEnabled;
     MouseInput mouseInput;
     QLabel *inputStatus;

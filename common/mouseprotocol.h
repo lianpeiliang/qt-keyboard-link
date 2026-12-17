@@ -21,14 +21,6 @@ inline QByteArray encode(const Event &event)
     return QJsonDocument(object).toJson(QJsonDocument::Compact) + '\n';
 }
 
-inline QByteArray authorization(const QString &token)
-{
-    QJsonObject object;
-    object["type"] = "mouse_auth";
-    object["token"] = token;
-    return QJsonDocument(object).toJson(QJsonDocument::Compact) + '\n';
-}
-
 inline bool decode(const QJsonObject &object, Event *event)
 {
     if (object.value("type").toString() != "mouse") return false;

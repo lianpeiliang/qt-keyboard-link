@@ -94,15 +94,12 @@ public:
         row->addWidget(new QLabel(QStringLiteral("端口："))); row->addWidget(port); row->addWidget(toggle); row->addStretch();
         layout->addLayout(row);
         auto mouseRow = new QHBoxLayout;
-        mouseToken = new QLineEdit;
-        mouseToken->setEchoMode(QLineEdit::Password);
-        mouseToken->setPlaceholderText(QStringLiteral("两端填写相同密钥（至少12字符）"));
         mouseEnabled = new QCheckBox(QStringLiteral("共享鼠标（F8 停止）"));
         mouseEnabled->setEnabled(false);
-        mouseRow->addWidget(mouseToken); mouseRow->addWidget(mouseEnabled); layout->addLayout(mouseRow);
+        mouseRow->addWidget(mouseEnabled); mouseRow->addStretch(); layout->addLayout(mouseRow);
         connect(mouseEnabled, &QCheckBox::toggled, this, [this](bool enabled) {
-            if (enabled && (mouseToken->text().size() < 12 || !mouseHook.start())) {
-                append(QStringLiteral("鼠标共享启动失败，请检查密钥和 Windows 钩子。"));
+            if (enabled && !mouseHook.start()) {
+                append(QStringLiteral("鼠标共享启动失败，请检查 Windows 钩子。"));
                 mouseEnabled->setChecked(false); return;
             }
             if (!enabled) {
@@ -111,11 +108,9 @@ public:
                 const auto frame = MouseProtocol::encode(stop);
                 const auto current = clients;
                 for (auto socket : current) {
-                    if (socket->property("mouseAuthorized").toBool()) socket->write(frame);
-                    socket->setProperty("mouseAuthorized", false);
+                    socket->write(frame);
                 }
             }
-            mouseToken->setEnabled(!enabled);
         });
         mouseHook.received = [this](const MouseProtocol::Event &event) {
             QMetaObject::invokeMethod(this, [this, event] {
@@ -123,7 +118,6 @@ public:
                 const auto frame = MouseProtocol::encode(event);
                 const auto current = clients;
                 for (auto socket : current) {
-                    if (!socket->property("mouseAuthorized").toBool()) continue;
                     if (socket->bytesToWrite() > 64 * 1024 || socket->write(frame) < 0) socket->abort();
                 }
             }, Qt::QueuedConnection);
@@ -142,23 +136,9 @@ public:
                 connect(socket, &QTcpSocket::disconnected, this, [this, socket] {
                     clients.remove(socket); socket->deleteLater(); updateStatus(); append(QStringLiteral("客户端已断开"));
                 });
-                // Only mouse authorization messages are accepted from clients.
+                // The protocol is one-way. Discard unexpected inbound data.
                 socket->setReadBufferSize(4096);
-                connect(socket, &QTcpSocket::readyRead, this, [this, socket] {
-                    QByteArray pending = socket->property("authBuffer").toByteArray();
-                    pending += socket->readAll();
-                    int end;
-                    while ((end = pending.indexOf('\n')) >= 0) {
-                        const auto object = QJsonDocument::fromJson(pending.left(end)).object();
-                        pending.remove(0, end + 1);
-                        const bool authorized = mouseEnabled->isChecked() &&
-                            object.value("type").toString() == "mouse_auth" &&
-                            object.value("token").toString() == mouseToken->text();
-                        socket->setProperty("mouseAuthorized", authorized);
-                    }
-                    if (pending.size() > 4096) { socket->abort(); return; }
-                    socket->setProperty("authBuffer", pending);
-                });
+                connect(socket, &QTcpSocket::readyRead, socket, [socket] { socket->readAll(); });
                 updateStatus();
             }
         });
@@ -206,7 +186,6 @@ private:
     QTcpServer listener;
     KeyboardHook hook;
     MouseHook mouseHook;
-    QLineEdit *mouseToken;
     QCheckBox *mouseEnabled;
     QSet<QTcpSocket *> clients;
     QSpinBox *port;
