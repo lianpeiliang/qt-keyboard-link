@@ -72,6 +72,7 @@ inline void hero(QVBoxLayout *layout, const QString &brand, const QString &title
     box->addWidget(label(title, "heroTitle"));
     auto hint = label(description, "heroText");
     hint->setWordWrap(true);
+    hint->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     box->addWidget(hint);
     layout->addWidget(frame);
 }
