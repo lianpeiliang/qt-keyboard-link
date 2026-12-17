@@ -111,7 +111,7 @@ public:
         auto sensitivityRow = new QHBoxLayout;
         sensitivityRow->addWidget(new QLabel(QStringLiteral("KVM 鼠标灵敏度（%）：")));
         sensitivity = new QSpinBox;
-        sensitivity->setRange(10, 200); sensitivity->setValue(50);
+        sensitivity->setRange(10, 200); sensitivity->setValue(100);
         sensitivityRow->addWidget(sensitivity); sensitivityRow->addStretch();
         layout->addLayout(sensitivityRow);
         kvmStatus = new QLabel(QStringLiteral("KVM：Windows · Alt+4 切换，Alt+3 或 F8 返回"));
